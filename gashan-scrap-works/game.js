@@ -359,7 +359,6 @@ function mode(name) {
   $('#buildopts').hidden = name !== 'build';
   $('#beltPicker').hidden = name !== 'build';
   $('#eraseopts').hidden = name !== 'erase';
-  $('#rackButton').hidden = name !== 'hand';
   for (const b of document.querySelectorAll('[data-mode]')) {
     const on = b.dataset.mode === name;
     b.classList.toggle('sel', on);
@@ -806,7 +805,6 @@ function animate(now) {
   }
   updateTag('#tagSource', [-4.10, 1.49, -1]);
   updateTag('#tagPress', [1, 1.99, -1.12]);
-  updateTag('#rackButton', [2.13, .36, -.62]);
   frame = requestAnimationFrame(animate)
 }
 renderer.setFixed(staticYard(state));

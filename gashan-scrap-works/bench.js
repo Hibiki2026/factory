@@ -63,7 +63,7 @@ function openBench() {
   drawBench();
 }
 $('#openBench').onclick = openBench;
-$('#rackButton').onclick = openBench;
+
 $('#leaveBench').onclick = () => bench.close();
 bench.addEventListener('close', () => {
   activePointer = null;
