@@ -11,7 +11,8 @@ const paths = {
   belt: 'M5 10h14a4.5 4.5 0 0 1 0 9H5a4.5 4.5 0 0 1 0-9z M5 14.5h.01m5 0h.01m5 0h.01m4 0h.01 M8 5h7v5H8z M5 20v2m14-2v2',
   remove: 'M4 7h16 M9 7V4h6v3 M6 7l1 14h10l1-14 M10 10v8m4-8v8',
   rotate: 'M5 11a7 7 0 1 1 1 6 M5 5v6h6',
-  home: 'M3 12l9-8 9 8 M6 10v10h12V10 M10 20v-6h4v6'
+  home: 'M3 12l9-8 9 8 M6 10v10h12V10 M10 20v-6h4v6',
+  settings: 'M10 1h4l.7 2.6 2.2 1.3 2.6-.7 2 3.5-1.9 1.9v2.6l1.9 1.9-2 3.5-2.6-.7-2.2 1.3L14 23h-4l-.7-2.6-2.2-1.3-2.6.7-2-3.5 1.9-1.9v-2.6L2.5 9.6l2-3.5 2.6.7 2.2-1.3L10 3z M12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'
 };
 function icon(k) {
   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
@@ -42,6 +43,7 @@ const ui = {
 const prices = [15, 35, 65, 100, 150], coinReward = 5;
 const state = emptyState(), keys = new Set(), stickInput = [0, 0];
 let gesture = null, stickId = null, soundOn = true, osc = null, dirty = false, lastSave = 0, paused = false, toastTimer = 0, frame = 0, simTime = 0, prev = 0, acc = 0, saveOK = true;
+let resetEpoch='',resetting=false;
 function finiteVec(v, len, lim = 60) {
   return Array.isArray(v) && v.length === len && v.every(n => Number.isFinite(n) && Math.abs(n) <= lim)
 }
@@ -50,6 +52,7 @@ function restore() {
     const d = JSON.parse(localStorage.getItem(storageKey));
     if (!d || d.v !== 1 || !Array.isArray(d.belts))
       return false;
+    resetEpoch=typeof d.resetEpoch==='string'?d.resetEpoch:'';
     state.belts.clear();
     state.beltDetails.clear();
     state.beltStock=beltRules.restoreStock(d.beltStock);
@@ -98,48 +101,44 @@ function restore() {
     return false
   }
 }
-function save() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify( {
-      v: 1,
-      belts: [...state.belts].map(([k,d]) => {
-        const a=beltRules.info(state,k);
-        return [...k.split(',').map(Number),d,a.type,a.paid,a.next];
-      }),
-      cans: state.cans.map(( {p, q, v, w, skin, beltRoute}) => ( {
-        p,
-        q,
-        v,
-        w,
-        skin,
-        route: beltRoute
-      })),
-      beltStock: state.beltStock,
-      press: state.press,
-      plates: state.plates,
-      orders: state.orders,
-      industry: industrySnapshot(),
-      view: [camera.x, 0, camera.z],
-      coins: state.coins,
-      slots: state.slots,
-      selected: ui.selected,
-      sound: soundOn
-    }));
-    dirty = false;
-    lastSave = performance.now()
-  }catch {
-    if (saveOK) {
-      notice('このブラウザでは自動保存できないよ');
-      saveOK = false
+function snapshot(s,industry,view,selected,sound,epoch){
+  return {
+    v:1, resetEpoch:epoch,
+    belts:[...s.belts].map(([k,d])=>{
+      const a=beltRules.info(s,k);
+      return [...k.split(',').map(Number),d,a.type,a.paid,a.next];
+    }),
+    cans:s.cans.map(({p,q,v,w,skin,beltRoute})=>({p,q,v,w,skin,route:beltRoute})),
+    beltStock:s.beltStock,press:s.press,plates:s.plates,orders:s.orders,
+    industry,view,coins:s.coins,slots:s.slots,selected,sound
+  };
+}
+function pauseForReload(){
+  resetting=true;paused=true;dirty=false;keys.clear();resetStick();cancelGesture();
+}
+function save(){
+  if(resetting)return false;
+  try{
+    const stored=localStorage.getItem(storageKey);
+    if(stored){
+      let epoch='';
+      try{const d=JSON.parse(stored);epoch=typeof d?.resetEpoch==='string'?d.resetEpoch:'';}catch{}
+      if(epoch!==resetEpoch){pauseForReload();window.location.reload();return false;}
     }
+    localStorage.setItem(storageKey,JSON.stringify(snapshot(state,industrySnapshot(),[camera.x,0,camera.z],ui.selected,soundOn,resetEpoch)));
+    dirty=false;lastSave=performance.now();return true;
+  }catch{
+    if(saveOK){notice('このブラウザでは自動保存できないよ');saveOK=false;}
+    return false;
   }
 }
-if (!restore()) {
-  createCan(state, [-1.73, .26, .69], 1.51);
-  createCan(state, [-1.20, .34, .96], .18);
-  createCan(state, [-.78, .3, .60], 1.30);
-  createCan(state, [-2.95, .75, -1], .2)
+function seedStarterCans(s){
+  createCan(s,[-1.73,.26,.69],1.51);
+  createCan(s,[-1.20,.34,.96],.18);
+  createCan(s,[-.78,.3,.60],1.30);
+  createCan(s,[-2.95,.75,-1],.2);
 }
+if(!restore())seedStarterCans(state);
 function notice(t) {
   const el = $('#notice');
   el.textContent = t;
@@ -481,6 +480,60 @@ function help(open) {
   else $('#help').focus()
 }
 $('#help').onclick = () => help(true);
+function setupResetDialog(){
+  const dlg=$('#settingsDialog'),first=$('#resetFirst'),second=$('#resetSecond'),advance=$('#resetAdvance'),confirm=$('#resetConfirm'),input=$('#resetPhrase'),ack=$('#resetAck'),msg=$('#resetMsg'),back=$('#resetBack'),cancel=$('#resetCancel');
+  let previousPause=false,stage=0;
+  function sync(){
+    first.hidden=stage!==0;second.hidden=stage!==1;
+    back.hidden=stage!==1;
+    confirm.disabled=resetting||stage!==1||input.value.trim()!=='リセット'||!ack.checked;
+  }
+  function clear(){
+    stage=0;input.value='';ack.checked=false;msg.textContent='';sync();
+  }
+  function open(){
+    if(dlg.open||resetting||$('#bench').open||$('#industry').open)return;
+    previousPause=paused;paused=true;keys.clear();resetStick();cancelGesture();
+    clear();
+    const m=industrySnapshot(),n=state.orders.counts.reduce((a,b)=>a+b,0);
+    $('#resetSummary').textContent='現在のデータ：'+state.coins.toLocaleString('ja-JP')+' C／生産 '+state.plates+' 枚／追加設備 '+m.machines.length+' 台／納品 '+(n+m.stats.contracts)+' 件／評判 '+m.rep;
+    dlg.showModal();cancel.focus();
+  }
+  $('#settings').onclick=open;
+  advance.onclick=()=>{
+    if(resetting||stage!==0)return;
+    stage=1;input.value='';ack.checked=false;msg.textContent='';sync();input.focus();
+  };
+  input.oninput=ack.onchange=sync;
+  back.onclick=()=>{if(!resetting){clear();advance.focus();}};
+  cancel.onclick=()=>{if(!resetting)dlg.close();};
+  dlg.addEventListener('cancel',e=>{if(resetting)e.preventDefault();});
+  dlg.addEventListener('close',()=>{
+    if(resetting)return;
+    clear();paused=previousPause;keys.clear();resetStick();$('#settings').focus();
+  });
+  confirm.onclick=()=>{
+    if(!dlg.open||resetting||stage!==1||input.value.trim()!=='リセット'||!ack.checked)return;
+    // Save a complete clean starting state atomically; never clear unrelated storage.
+    const epoch=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+    const fresh=emptyState();seedStarterCans(fresh);
+    const clean=JSON.stringify(snapshot(fresh,industryRules.fresh(),[0,0,0],0,soundOn,epoch));
+    try{localStorage.setItem(storageKey,clean);}
+    catch{msg.textContent='保存領域に書き込めなかったため、リセットは実行できません。ブラウザの設定を確認してね。';return;}
+    // Freeze autosave before any pagehide/blur can restore the previous state.
+    pauseForReload();sync();cancel.disabled=true;back.disabled=true;input.disabled=true;ack.disabled=true;
+    msg.textContent='初期化完了。新しい工場を読み込みます。';
+    try{window.location.reload();}catch{msg.textContent='初期化は保存済み。ページを手動で再読み込みしてね。';}
+  };
+  window.addEventListener('storage',e=>{
+    if(e.key!==storageKey||!e.newValue||resetting)return;
+    try{
+      const d=JSON.parse(e.newValue),epoch=typeof d?.resetEpoch==='string'?d.resetEpoch:'';
+      if(epoch!==resetEpoch){pauseForReload();window.location.reload();}
+    }catch{}
+  });
+}
+setupResetDialog();
 $('#resume').onclick = $('.close').onclick = () => help(false);
 $('.sheetback').onclick = e => {
   if (e.target === $('.sheetback'))
@@ -664,7 +717,7 @@ stick.onpointerup = stick.onpointercancel = stick.onlostpointercapture = e => {
 };
 const moveCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
 window.onkeydown = e => {
-  if ($('#bench').open || e.target?.matches?.('select,input,textarea')) return;
+  if (resetting || $('#settingsDialog').open || $('#bench').open || e.target?.matches?.('select,input,textarea')) return;
   if (e.metaKey || e.ctrlKey || e.altKey)
     return;
   if (e.code === 'Escape') {

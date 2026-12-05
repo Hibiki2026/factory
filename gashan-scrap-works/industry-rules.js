@@ -64,7 +64,7 @@ function createIndustryRules() {
   const int=(n,max=1e9)=>Number.isFinite(n)?Math.max(0,Math.min(max,Math.trunc(n))):0;
   const finite=(n,lo,hi,fallback=lo)=>Number.isFinite(n)?Math.max(lo,Math.min(hi,n)):fallback;
   const own=(o,k)=>typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k);
-  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,produced:{}}});
+  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,calibrations:0,repairs:0,upgrades:0,produced:{},shipped:{}}});
   function cleanCounts(raw,limit=1e9) {
     const out={};
     for(const k of Object.keys(items)) if(k!=='plate'&&int(raw?.[k],limit)) out[k]=int(raw[k],limit);
@@ -84,8 +84,9 @@ function createIndustryRules() {
     for(const k of Object.keys(items)) m.sales[k]=finite(raw.sales?.[k],0,50);
     for(const k of Object.keys(research))if(raw.research?.[k]===true)m.research[k]=true;
     for(const a of milestones)if(raw.claimed?.[a.id]===true)m.claimed[a.id]=true;
-    for(const k of ['built','cycles','autoCycles','contracts','marketRevenue'])m.stats[k]=int(raw.stats?.[k]);
+    for(const k of ['built','cycles','autoCycles','contracts','marketRevenue','calibrations','repairs','upgrades'])m.stats[k]=int(raw.stats?.[k]);
     m.stats.produced=cleanCounts(raw.stats?.produced);
+    for(const id of Object.keys(items))m.stats.shipped[id]=int(raw.stats?.shipped?.[id]);
     const seen=new Set();
     for(const v of (Array.isArray(raw.machines)?raw.machines:[]).slice(0,60)){
       if(!v||!own(machines,v.type)||!Number.isInteger(v.x)||!Number.isInteger(v.z)||Math.abs(v.x)>5||Math.abs(v.z)>3||(v.x===-4&&v.z===-1)||(v.x===1&&v.z===-1))continue;
@@ -244,7 +245,7 @@ function createIndustryRules() {
   function deliver(m,w,id){
     const i=m.active.findIndex(c=>c.id===id);if(i<0)return false;
     const c=m.active[i];if(qty(m,w,c.item)<c.qty)return false;
-    add(m,w,c.item,-c.qty);const earned=c.reward+(m.clock-c.started<=c.duration?c.bonus:0);w.coins+=earned;m.rep+=c.rep;m.stats.contracts++;m.active.splice(i,1);return earned;
+    add(m,w,c.item,-c.qty);const earned=c.reward+(m.clock-c.started<=c.duration?c.bonus:0);w.coins+=earned;m.rep+=c.rep;m.stats.contracts++;m.stats.shipped[c.item]=(m.stats.shipped[c.item]||0)+c.qty;m.active.splice(i,1);return earned;
   }
   return {items,recipes,machines,research,milestones,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,spareCount,machineRefund,idle,buySpare,sellSpare,recoverMachine,sellMachine,installMachine,price,sell,offer,fill,accept,deliver};
 }
