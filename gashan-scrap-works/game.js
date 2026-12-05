@@ -57,6 +57,7 @@ function restore() {
     }
     state.plates = Number.isSafeInteger(d.plates) && d.plates >= 0 ? d.plates: 0;
     state.orders = initOrders(d.orders, state.plates);
+    restoreIndustry(d.industry);
     soundOn = d.sound !== false;
     state.coins = Number.isSafeInteger(d.coins) && d.coins >= 0 ? d.coins: state.plates*coinReward;
     if (Array.isArray(d.slots) && d.slots.length) {
@@ -67,7 +68,7 @@ function restore() {
       camera.x = clamp(d.view[0], -5.5, 5.5);
       camera.z = clamp(d.view[2], -3.5, 3.5)
     }
-    for (const v of (Array.isArray(d.cans) ? d.cans: []).slice(0, MAX_CANS+prices.length+1)) {
+    for (const v of (Array.isArray(d.cans) ? d.cans: []).slice(0, MAX_CANS+prices.length+12)) {
       if (!finiteVec(v.p, 3) || !finiteVec(v.q, 4, 1.01) || !finiteVec(v.v, 3) || !finiteVec(v.w, 3))
         continue;
       const b = createCan(state, v.p);
@@ -98,6 +99,7 @@ function save() {
       press: state.press,
       plates: state.plates,
       orders: state.orders,
+      industry: industrySnapshot(),
       view: [camera.x, 0, camera.z],
       coins: state.coins,
       slots: state.slots,
