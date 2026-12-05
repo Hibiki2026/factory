@@ -41,95 +41,61 @@ function drum(m, x, z, col) {
     m.tube([x, y, z], [x, y+.025, z], .232, paint.steel, 14);
   m.tube([x+.08, .681, z], [x+.08, .695, z], .038, paint.dark, 8)
 }
-function structure(m) {
-  m.box([0, -.48, 0], [75, .37, 75], '#88a39e');
-  m.box([0, -.17, 0], [11.2, .33, 7.2], '#737e77');
-  m.box([0, -.042, 0], [11.12, .062, 7.12], '#cec7aa');
-  for (let x = -5; x <= 5; x++)
-    for (let z = -3; z <= 3; z++) {
-      const shade = ['#d8d2b9', '#d4cdb3', '#d9d2b8', '#d4ceb5'][Math.abs(x*3+z*7)%4];
-      m.box([x, -.012, z], [.994, .024, .994], shade)
-    }
-  for (const x of [-5.48, 5.48])
-    m.box([x, .008, 0], [.045, .009, 6.94], '#f7c367');
-  for (const z of [-3.48, 3.48])
-    m.box([0, .008, z], [10.95, .009, .045], '#f7c367');
-  for (let x = -5; x <= 5; x++) {
-    for (let z = -3; z <= 3; z++) {
-      m.box([x-.42, .003, z-.42], [.07, .005, .012], '#9caa99');
-      m.box([x-.45, .003, z-.393], [.012, .005, .066], '#9caa99')
+function structure(m){
+  m.box([0,-.48,0],[75,.37,75],'#88a39e');
+  m.box([0,-.17,0],[WORLD_W+.2,.33,WORLD_D+.2],'#737e77');
+  m.box([0,-.042,0],[WORLD_W+.12,.062,WORLD_D+.12],'#cec7aa');
+  for(let x=-WORLD_X;x<=WORLD_X;x++)for(let z=-WORLD_Z;z<=WORLD_Z;z++){
+    const shade=['#d8d2b9','#d4cdb3','#d9d2b8','#d4ceb5'][Math.abs(x*3+z*7)%4];
+    m.box([x,-.012,z],[.994,.024,.994],shade);
+    if((x+WORLD_X)%2===0&&(z+WORLD_Z)%2===0){
+      m.box([x-.42,.003,z-.42],[.07,.005,.012],'#9caa99');
+      m.box([x-.45,.003,z-.393],[.012,.005,.066],'#9caa99');
     }
   }
-  for (let i = -6; i <= 6; i++) {
-    m.box([i*.85, -.11, 3.609], [.33, .11, .018], i%2 ? '#f2b651': '#33484c')
+  for(const x of [-WORLD_X-.48,WORLD_X+.48])m.box([x,.008,0],[.045,.009,WORLD_D-.06],paint.gold);
+  for(const z of [-WORLD_Z-.48,WORLD_Z+.48])m.box([0,.008,z],[WORLD_W-.05,.009,.045],paint.gold);
+  for(let x=-WORLD_X;x<=WORLD_X;x++)m.box([x,-.11,WORLD_Z+.609],[.4,.11,.018],x%2?paint.gold:paint.dark);
+  const wall=-WORLD_Z-3.2,beamZ=-WORLD_Z-1;
+  m.box([0,1.65,wall],[WORLD_W+6,4,.28],'#719993');
+  m.box([0,.32,wall+.21],[WORLD_W+6,.95,.2],'#4f736f');
+  for(let j=-8;j<=8;j++){
+    const x=j*1.55;
+    m.box([x,2.38,wall+.17],[1.49,1.13,.11],j%3?'#abc9bb':'#bdd5c5');
+    for(const h of [1.80,2.37,2.96])m.box([x,h,wall+.26],[1.55,.065,.10],paint.steel);
+    m.box([x-.77,2.37,wall+.28],[.075,1.23,.12],paint.steel);
+    if(j%3===0)m.box([x,1.5,wall+.43],[.18,3.55,.22],paint.steel);
   }
-  // Far wall, strip windows, loading shutters and overhead steelwork.
-  m.box([0, 1.65, -7.65], [29, 4, .28], '#719993');
-  m.box([0, .32, -7.44], [29, .95, .20], '#4f736f');
-  for (let i = -8; i <= 8; i++) {
-    const x = i*1.6;
-    m.box([x, 2.38, -7.48], [1.54, 1.13, .11], i%3 ? '#abc9bb': '#bdd5c5');
-    for (const y of [1.80, 2.37, 2.96])
-      m.box([x, y, -7.39], [1.61, .065, .10], paint.steel);
-    m.box([x-.79, 2.37, -7.37], [.075, 1.23, .12], paint.steel);
-    m.box([x+.015, 2.37, -7.4], [.033, 1.11, .08], '#79958c');
-    if (i%3 === 0) {
-      m.box([x, 1.5, -7.22], [.18, 3.55, .22], paint.steel);
-      m.box([x, 3.45, -7.14], [.31, .19, .36], paint.dark)
+  m.box([-3.6,.9,wall+.46],[2.73,2.18,.15],paint.dark);
+  for(let i=0;i<13;i++)m.box([-3.6,.02+i*.14,wall+.56],[2.55,.125,.08],'#6e8984');
+  m.box([-3.6,1.99,wall+.56],[2.89,.16,.26],paint.gold);
+  for(const x of [-WORLD_X-.9,WORLD_X+.9]){
+    m.box([x,1.08,beamZ],[.20,2.8,.25],paint.steel);
+    m.box([x,-.18,beamZ],[.49,.20,.48],paint.dark);
+    m.beam([x,1.65,beamZ],[x+(x<0?.73:-.73),2.42,beamZ],.12,.17,paint.steel);
+  }
+  m.box([0,2.48,beamZ],[WORLD_W+1,.28,.27],'#e6a34c');
+  for(const h of [2.32,2.62])m.box([0,h,beamZ],[WORLD_W+1.2,.07,.34],paint.gold);
+  m.box([-1.9,2.26,beamZ],[.52,.22,.37],paint.steel);
+  for(const x of [-2,-1.8])m.tube([x,1.27,beamZ],[x,2.18,beamZ],.014,paint.dark,5);
+  m.box([-1.9,1.23,beamZ],[.29,.15,.20],paint.orange);
+  for(const [a,b] of [[-WORLD_X-.5,-WORLD_X+3],[-1,3],[WORLD_X-3,WORLD_X+.5]]){
+    const z=-WORLD_Z-.57;
+    for(let i=0;i<5;i++){
+      const x=mix(a,b,i/4);m.box([x,.35,z],[.067,.70,.067],paint.gold);m.box([x,.035,z],[.12,.07,.14],paint.dark);
     }
+    for(const h of [.35,.67])m.beam([a,h,z],[b,h,z],.048,.048,paint.gold);
   }
-  m.box([-3.6, .90, -7.19], [2.73, 2.18, .15], paint.dark);
-  for (let i = 0; i<13; i++)
-    m.box([-3.6, .02+i*.14, -7.085], [2.55, .125, .08], '#6e8984');
-  m.box([-3.6, 1.99, -7.09], [2.89, .16, .26], paint.gold);
-  for (let i = 0; i<3; i++) {
-    const z = -6.15+i*.24;
-    m.tube([1.9, .07, z], [8, .07, z], .108, i === 1 ? '#b87949': '#778a80');
+  for(let i=0;i<3;i++){
+    const x=-WORLD_X+1+i*1.18,z=-WORLD_Z-1.85;
+    pallet(m,x,z);bale(m,x,.22,z,.91);if(i!==1)bale(m,x,.56,z,.91);
   }
-  for (const x of [-5.9, 5.9]) {
-    m.box([x, 1.08, -4.05], [.20, 2.80, .25], paint.steel);
-    m.box([x, -.18, -4.05], [.49, .20, .48], paint.dark);
-    m.beam([x, 1.65, -4.05], [x+(x<0 ? .73: -.73), 2.42, -4.05], .12, .17, paint.steel)
+  for(let i=0;i<5;i++)drum(m,WORLD_X-4+i*.5,-WORLD_Z-1.9,i%2?paint.orange:paint.teal);
+  for(const x of [WORLD_X+1.2,WORLD_X+2.3]){
+    pallet(m,x,-2.1,1.15,-.26);bale(m,x,-.04,-2.1,.91);bale(m,x,.30,-2.1,.91);
   }
-  m.box([0, 2.48, -4.05], [12, .28, .27], '#e6a34c');
-  for (const y of [2.32, 2.62])
-    m.box([0, y, -4.05], [12.2, .07, .34], paint.gold);
-  m.box([-1.9, 2.26, -4.04], [.52, .22, .37], paint.steel);
-  for (const x of [-2, -1.80])
-    m.tube([x, 1.27, -4.04], [x, 2.18, -4.04], .014, paint.dark, 5);
-  m.box([-1.9, 1.23, -4.04], [.29, .15, .20], paint.orange);
-  m.tube([-1.9, 1.20, -4.04], [-1.9, 1.01, -4.04], .035, paint.dark);
-  m.beam([-1.9, 1.01, -4.04], [-1.78, 1.07, -4.04], .07, .065, paint.dark);
-  // Guardrails and stores sit outside the buildable slab.
-  for (const [a, b, z] of [[-5.5, -2.7, -3.57], [-.6, 3.9, -3.57]]) {
-    for (let i = 0; i<4; i++) {
-      const x = mix(a, b, i/3);
-      m.box([x, .35, z], [.067, .70, .067], paint.gold);
-      m.box([x, .035, z], [.12, .07, .14], paint.dark)
-    }
-    for (const h of [.35, .67])
-      m.beam([a, h, z], [b, h, z], .048, .048, paint.gold)
-  }
-  for (let i = 0; i<3; i++) {
-    const x = -4.7+i*1.18;
-    pallet(m, x, -5.35, 1);
-    bale(m, x, .22, -5.35, .91);
-    if (i !== 1)
-      bale(m, x, .56, -5.35, .91)
-  }
-  for (let i = 0; i<5; i++)
-    drum(m, 3.2+i*.50, -4.85, i%2 ? paint.orange: paint.teal);
-  for (const x of [6.2, 7.23]) {
-    pallet(m, x, -2.1, 1.15, -.26);
-    bale(m, x, -.04, -2.1, .91);
-    bale(m, x, .30, -2.1, .91)
-  }
-  for (let i = 0; i<4; i++)
-    drum(m, -6.2-Math.floor(i/2)*.48, -1.45+i%2*.50, i%2 ? paint.teal: paint.gold);
-  // Floor decals mark the working line.
-  for (const x of [-4.54, 1.56])
-    for (let i = 0; i<4; i++)
-      m.box([x, .011, -1.36+i*.26], [.07, .009, .13], paint.gold);
+  for(let i=0;i<4;i++)drum(m,-WORLD_X-1.2-Math.floor(i/2)*.48,-1.45+i%2*.5,i%2?paint.teal:paint.gold);
+  for(const x of [-4.54,1.56])for(let i=0;i<4;i++)m.box([x,.011,-1.36+i*.26],[.07,.009,.13],paint.gold);
 }
 function beltMesh(m, x, z, index) {
   const dir = DIRECTIONS[index], side = [-dir[2], 0, dir[0]], mat = [dir, [0, 1, 0], side], p = (a, y, b) => add([x, y, z], add(mul(dir, a), mul(side, b))), box = (a, y, b, sz, c) => m.box(p(a, y, b), sz, c, mat);
@@ -328,9 +294,9 @@ function pressMotion(m,x,z,cycle){
     const yScale=1-stroke*.85;
     canMesh(m,[x,DECK+HALF*yScale,z],[[1,0,0],[0,yScale,0],[0,0,1]],cycle.skin);
   }
-  if(cycle&&t>.46){
-    const exit=clamp((t-.58)/.46,0,1);
-    m.box([x+exit*.86,DECK+.055-exit*.17,z],[.40,.06,.31],paint.metal);
+  if(cycle&&t>.46&&!cycle.emitted){
+    const exit=clamp((t-.58)/.34,0,1),d=pressExitDirection(x,z);
+    m.box([x+d[0]*exit*.75,DECK+.06,z+d[2]*exit*.75],[.40,.06,.31],paint.metal);
   }
 }
 function liveYard(s, ui, time) {
@@ -361,15 +327,23 @@ function liveYard(s, ui, time) {
   }
   for (const b of s.cans)
     canMesh(m, b.p, quatMat(b.q), b.skin);
+  for(const b of s.loosePlates){
+    const n=Math.min(5,b.n),[x,y,z]=b.p;
+    for(let j=0;j<n;j++){
+      m.box([x,y+j*.044,z],[.40,.060,.31],j%2?paint.light:paint.metal);
+      m.box([x,y+.031+j*.044,z],[.34,.007,.25],'#c6d1cc');
+    }
+    if(renderer.raster)contactShadow(m,b.p,deckAt(s,x,z)?.h||0,.22,.16,'#83918b');
+  }
   if (ui.held && ui.drop) {
     const [x,, z] = ui.drop;
     ring(m, x, (deckAt(s, x, z)?.h || 0)+.023, z, .255, paint.gold)
   }
   if (ui.mode !== 'hand') {
-    for (let x = -5.5; x <= 5.5; x++)
-      m.box([x, .017, 0], [.016, .007, 7], '#80a496');
-    for (let z = -3.5; z <= 3.5; z++)
-      m.box([0, .017, z], [11, .007, .016], '#80a496');
+    for (let x = -WORLD_X-.5; x <= WORLD_X+.5; x++)
+      m.box([x, .017, 0], [.016, .007, WORLD_D], '#80a496');
+    for (let z = -WORLD_Z-.5; z <= WORLD_Z+.5; z++)
+      m.box([0, .017, z], [WORLD_W, .007, .016], '#80a496');
     if (ui.hover) {
       const [x,z]=ui.hover,key=cellKey(x,z),ok=allowedCell(x,z)&&!industryMachineAt(s,x,z),level=(s.belts.has(key)?DECK:0)+.03;
       const affordable=ui.placingMachine||s.coins>=beltRules.quote(s,key,ui.beltType);

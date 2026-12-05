@@ -76,8 +76,8 @@ function restore() {
       ui.selected = clamp(Math.trunc(d.selected) || 0, 0, state.slots.length-1)
     }
     if (finiteVec(d.view, 3)) {
-      camera.x = clamp(d.view[0], -5.5, 5.5);
-      camera.z = clamp(d.view[2], -3.5, 3.5)
+      camera.x = clamp(d.view[0], -WORLD_X-.5, WORLD_X+.5);
+      camera.z = clamp(d.view[2], -WORLD_Z-.5, WORLD_Z+.5)
     }
     for (const v of (Array.isArray(d.cans) ? d.cans: []).slice(0, MAX_CANS+prices.length+12)) {
       if (!finiteVec(v.p, 3) || !finiteVec(v.q, 4, 1.01) || !finiteVec(v.v, 3) || !finiteVec(v.w, 3))
@@ -94,8 +94,16 @@ function restore() {
           b.beltRoute={key,dir:d,type,entry:r.entry,exit:r.exit,t:clamp(r.t,0,1)};
       }
     }
+    for(const v of (Array.isArray(d.loosePlates)?d.loosePlates:[])){
+      if(!finiteVec(v.p,3)||!finiteVec(v.v,3)||!Number.isSafeInteger(v.n)||v.n<1)continue;
+      const b=createLoosePlate(state,[clamp(v.p[0],-WORLD_X-.3,WORLD_X+.3),clamp(v.p[1],PLATE_HALF,10),clamp(v.p[2],-WORLD_Z-.3,WORLD_Z+.3)],v.v,v.n);
+      const r=v.route,key=cellKey(...cellAt(b.p[0],b.p[2])),dir=state.belts.get(key),type=beltRules.info(state,key).type;
+      if(r&&dir!==undefined&&r.key===key&&r.dir===dir&&r.type===type&&Number.isFinite(r.t)){
+        const ports=beltRules.ports(type,dir);if(ports.ins.includes(r.entry)&&ports.outs.includes(r.exit))b.beltRoute={key,dir,type,entry:r.entry,exit:r.exit,t:clamp(r.t,0,1)};
+      }
+    }
     if (d.press && Number.isFinite(d.press.time) && d.press.time<1.04 && d.press.time >= 0)
-      state.press = {time: d.press.time, skin: clamp(Math.trunc(d.press.skin) || 0, 0, 3), paid: !!d.press.paid};
+      state.press = {time: d.press.time, skin: clamp(Math.trunc(d.press.skin) || 0, 0, 3), paid: !!d.press.paid, emitted:d.press.emitted===undefined?!!d.press.paid:!!d.press.emitted};
     return true
   }catch {
     return false
@@ -109,6 +117,7 @@ function snapshot(s,industry,view,selected,sound,epoch){
       return [...k.split(',').map(Number),d,a.type,a.paid,a.next];
     }),
     cans:s.cans.map(({p,q,v,w,skin,beltRoute})=>({p,q,v,w,skin,route:beltRoute})),
+    loosePlates:s.loosePlates.map(b=>({p:b.p,v:b.v,n:b.n,route:b.beltRoute})),
     beltStock:s.beltStock,press:s.press,plates:s.plates,orders:s.orders,
     industry,view,coins:s.coins,slots:s.slots,selected,sound
   };
@@ -190,8 +199,7 @@ function updateScore() {
 function factoryEvent(kind,x=PRESS[0],z=PRESS[1]) {
   dirty = true;
   if (kind === 'plate') {
-    state.orders.stock++;
-    if (typeof changeStockButton === "function") changeStockButton();
+    // Plates become inventory only when physically picked up.
     state.coins += coinReward;
     updateScore();
     refreshWallet();
@@ -205,7 +213,8 @@ function factoryEvent(kind,x=PRESS[0],z=PRESS[1]) {
         life: .28+Math.random()*.15,
         color: i%2 ? paint.gold: paint.light
       })
-  } else if (kind === 'press')
+  } else if(kind==='eject'){refreshWallet();}
+  else if (kind === 'press')
     ping(215, .10, .014);
   else if (kind === 'feed')
     ping(200, .065, .009)
@@ -246,6 +255,11 @@ function chooseSlot(index) {
   dirty = true
 }
 function collect(can) {
+  if(can.kind==='plate'){
+    const n=collectLoosePlate(state,can);
+    if(n){updateScore();refreshWallet();if(typeof changeStockButton==='function')changeStockButton();notice('アルミ板を'+n+'枚回収！');ping(780,.085,.024,'sine',1020);save();}
+    return;
+  }
   let index = state.slots[ui.selected] ? state.slots.indexOf(null): ui.selected;
   if (index<0) {
     notice('空き缶がいっぱい。床をタップして1個置こう');
@@ -270,7 +284,7 @@ function placeStored(x, y) {
   const raised = camera.plane(x, y, DECK);
   const deck = deckAt(state, raised[0], raised[2]);
   const p = deck ? raised: camera.plane(x, y, 0);
-  if (Math.abs(p[0])>5.39 || Math.abs(p[2])>3.37 || cellAt(p[0], p[2]).join(',') === SOURCE.join(',')) {
+  if (Math.abs(p[0])>WORLD_X+.39 || Math.abs(p[2])>WORLD_Z+.37 || cellAt(p[0], p[2]).join(',') === SOURCE.join(',')) {
     notice('工場の床かベルト、プレス台を選んでね');
     return
   }
@@ -411,6 +425,7 @@ function editCell(cell) {
     else if(cost<0)notice(beltRules.types[ui.beltType].name+' に交換 · ＋'+(-cost)+' C返金');
     else if(hadStock)notice(beltRules.types[ui.beltType].name+' を持ち物から設置（無料）');
     else notice(beltRules.types[ui.beltType].name+' に交換');
+    for (const b of state.loosePlates)if(Math.abs(b.p[0]-x)<.5&&Math.abs(b.p[2]-z)<.5&&b.p[1]<DECK)b.p[1]=DECK+PLATE_HALF;
     for (const b of state.cans) {
       if (Math.abs(b.p[0]-x)<.50 && Math.abs(b.p[2]-z)<.48 && b.p[1]<DECK+R)
         b.p[1] = DECK+HALF+.018
@@ -443,7 +458,7 @@ function resetView() {
   resize()
 }
 function zoom(f) {
-  camera.zoom = clamp(camera.zoom*f, .66, 2.3);
+  camera.zoom = clamp(camera.zoom*f, .35, 2.3);
   resize()
 }
 $('#zoomIn').onclick = () => zoom(1.16);
@@ -531,7 +546,7 @@ window.addEventListener('resize', resize);
 resize();
 function pickCan(x, y, type) {
   let best = null, dist = Infinity;
-  for (const b of state.cans) {
+  for (const b of [...state.cans,...state.loosePlates]) {
     const p = camera.screen(b.p), dx = x-p[0], dy = y-p[1], r = Math.max(type === 'touch' ? 19: 9, camera.scale*.25);
     const d = (dx*dx+dy*dy)/(r*r)-p[2]*.001;
     if (d<1 && d<dist) {
@@ -550,15 +565,15 @@ function cellFromPoint(x, y) {
 }
 function setTarget(x, y, stamp) {
   const g = gesture, hit = camera.plane(x, y, g.plane);
-  let px = clamp(hit[0]+g.offset[0], -5.30, 5.30), pz = clamp(hit[2]+g.offset[2], -3.28, 3.28);
+  let px = clamp(hit[0]+g.offset[0], -WORLD_X-.30, WORLD_X+.30), pz = clamp(hit[2]+g.offset[2], -WORLD_Z-.28, WORLD_Z+.28);
   const raised = camera.plane(x, y, DECK), onDeck = deckAt(state, raised[0]+g.offset[0], raised[2]+g.offset[2]);
   if (onDeck) {
-    px = clamp(raised[0]+g.offset[0], -5.30, 5.30);
-    pz = clamp(raised[2]+g.offset[2], -3.28, 3.28)
+    px = clamp(raised[0]+g.offset[0], -WORLD_X-.30, WORLD_X+.30);
+    pz = clamp(raised[2]+g.offset[2], -WORLD_Z-.28, WORLD_Z+.28)
   } else if (g.plane>0) {
     const floor = camera.plane(x, y, 0);
-    px = clamp(floor[0]+g.offset[0], -5.30, 5.30);
-    pz = clamp(floor[2]+g.offset[2], -3.28, 3.28)
+    px = clamp(floor[0]+g.offset[0], -WORLD_X-.30, WORLD_X+.30);
+    pz = clamp(floor[2]+g.offset[2], -WORLD_Z-.28, WORLD_Z+.28)
   }
   const ground = deckAt(state, px, pz)?.h || 0, prev = ui.drop;
   ui.drop = [px, ground, pz];
@@ -752,8 +767,8 @@ function panCamera(dt) {
   if (length<.065)
     return;
   const speed = dt*3.1/(Math.max(1, length)*camera.zoom), dir = add(mul(camera.right, dx), mul(camera.forward, dz));
-  camera.x = clamp(camera.x+dir[0]*speed, -5.5, 5.5);
-  camera.z = clamp(camera.z+dir[2]*speed, -3.5, 3.5);
+  camera.x = clamp(camera.x+dir[0]*speed, -WORLD_X-.5, WORLD_X+.5);
+  camera.z = clamp(camera.z+dir[2]*speed, -WORLD_Z-.5, WORLD_Z+.5);
   dirty = true
 }
 function updateTag(id, p) {

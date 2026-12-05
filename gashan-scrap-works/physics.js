@@ -1,5 +1,7 @@
 "use strict";
-const DIRECTIONS = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]], DECK = .43, R = .151, HALF = .192, PRESS = [1, -1], SOURCE = [-4, -1], MAX_CANS = 22;
+const DIRECTIONS = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]], DECK = .43, R = .151, HALF = .192, PRESS = [1, -1], SOURCE = [-4, -1], MAX_CANS = 60;
+const WORLD_X=10,WORLD_Z=6,WORLD_W=2*WORLD_X+1,WORLD_D=2*WORLD_Z+1,MAX_MACHINES=180,MAX_SPARES=240;
+const PLATE_HALF=.035;
 const cellKey = (x, z) => x+','+z, cellAt = (x, z) => [Math.floor(x+.5), Math.floor(z+.5)];
 const PRESS_CYCLE=1.04;
 function isPressCell(s,x,z){
@@ -11,6 +13,12 @@ function advancePress(s,cycle,dt,x,z,onEvent){
   if(!cycle.paid&&cycle.time>=.48){
     cycle.paid=true;s.plates++;onEvent('plate',x,z);
   }
+  if(cycle.time>=.92&&!cycle.emitted){
+    cycle.emitted=true;
+    const d=pressExitDirection(x,z);
+    createLoosePlate(s,[x+d[0]*.75,DECK+.06,z+d[2]*.75],[d[0]*1.05,.12,d[2]*1.05]);
+    onEvent('eject',x,z);
+  }
   return cycle.time>PRESS_CYCLE?null:cycle;
 }
 function takePressCan(s,x,z,held,onEvent,exclude=null){
@@ -18,7 +26,7 @@ function takePressCan(s,x,z,held,onEvent,exclude=null){
   const b=s.cans.find(c=>c!==held&&(!exclude||!exclude.has(c))&&Math.abs(c.p[0]-x)<(expanded?.49:.37)&&Math.abs(c.p[2]-z)<(expanded?.48:.38)&&c.p[1]<DECK+.31&&c.p[1]>DECK-.02);
   if(!b)return null;
   s.cans.splice(s.cans.indexOf(b),1);onEvent('press',x,z);
-  return {time:0,skin:b.skin,paid:false};
+  return {time:0,skin:b.skin,paid:false,emitted:false};
 }
 function emptyState() {
   return {
@@ -26,6 +34,7 @@ function emptyState() {
     beltDetails: new Map(),
     beltStock: {},
     cans: [],
+    loosePlates: [],
     plates: 0,
     orders: initOrders(null, 0),
     serial: 0,
@@ -56,6 +65,60 @@ function createCan(s, p, lean = .23) {
   s.cans.push(can);
   return can
 }
+function pressExitDirection(x,z){return x>=WORLD_X?DIRECTIONS[2]:DIRECTIONS[0];}
+function createLoosePlate(s,p,v=[0,0,0],n=1){
+  const b={kind:'plate',id:++s.serial,p:p.slice(),v:v.slice(),w:[0,0,0],q:[0,0,0,1],skin:0,n};
+  s.loosePlates.push(b);return b;
+}
+function loosePlateCount(s){return s.loosePlates.reduce((a,b)=>a+b.n,0);}
+function collectLoosePlate(s,b){
+  const i=s.loosePlates.indexOf(b);if(i<0)return 0;
+  s.loosePlates.splice(i,1);s.orders.stock+=b.n;return b.n;
+}
+function stepLoosePlates(s,dt,held,onEvent){
+  const settled=new Map();
+  for(const b of s.loosePlates){
+    if(b===held)continue;
+    b.v[1]-=9.81*dt;
+    b.p=add(b.p,mul(b.v,dt));
+    const [x,z]=cellAt(b.p[0],b.p[2]),key=cellKey(x,z),deck=deckAt(s,b.p[0],b.p[2]);
+    const onDeck=deck&&b.p[1]>=DECK-.018;
+    const floor=onDeck?DECK:0;
+    if(b.p[1]<=floor+PLATE_HALF){
+      const hit=Math.abs(b.v[1]);b.p[1]=floor+PLATE_HALF;b.v[1]=hit>.7?hit*.13:0;
+      if(onDeck&&s.belts.has(key)){
+        let d=deck.dir;
+        if(deck.special){
+          const dir=s.belts.get(key),type=beltRules.info(s,key).type,r=b.beltRoute;
+          if(!r||r.key!==key||r.type!==type||r.dir!==dir){
+            b.beltRoute=beltRules.enter(s,key,dir,b.p[0]-x,b.p[2]-z,b.v[0],b.v[2]);onEvent('movePlate');
+          }
+          const a=beltRules.steer(b.beltRoute,b.p[0]-x,b.p[2]-z);d=[a[0],0,a[1]];
+        }else delete b.beltRoute;
+        const a=1-Math.exp(-dt*14);
+        b.v[0]+=(d[0]*1.02-b.v[0])*a;b.v[2]+=(d[2]*1.02-b.v[2])*a;
+        if(!deck.special){
+          const side=[-d[2],0,d[0]],off=(b.p[0]-x)*side[0]+(b.p[2]-z)*side[2];
+          b.v[0]-=off*side[0]*dt*4;b.v[2]-=off*side[2]*dt*4;
+        }
+      }else{
+        delete b.beltRoute;
+        const drag=Math.exp(-dt*5.5);b.v[0]*=drag;b.v[2]*=drag;
+      }
+    }
+    for(const k of [0,2]){
+      const limit=(k===0?WORLD_X:WORLD_Z)+.30;
+      if(Math.abs(b.p[k])>limit){b.p[k]=clamp(b.p[k],-limit,limit);b.v[k]*=-.15;}
+    }
+    // Resting plates form count-preserving stacks. A moving plate or a held stack is never merged.
+    if(b.p[1]<PLATE_HALF+.012&&Math.hypot(...b.v)<.06){
+      const cell=cellKey(...cellAt(b.p[0],b.p[2])),other=settled.get(cell);
+      if(other){other.n+=b.n;b.n=0;onEvent('movePlate');}
+      else settled.set(cell,b);
+    }
+  }
+  if(s.loosePlates.some(b=>!b.n))s.loosePlates=s.loosePlates.filter(b=>b.n>0);
+}
 function deckAt(s, x, z) {
   const [cx, cz] = cellAt(x, z), d = s.belts.get(cellKey(cx, cz));
   if (d !== undefined) {
@@ -70,7 +133,7 @@ function deckAt(s, x, z) {
   return null
 }
 function allowedCell(x, z) {
-  return Number.isInteger(x) && Number.isInteger(z) && Math.abs(x) <= 5 && Math.abs(z) <= 3 && !(x === SOURCE[0] && z === SOURCE[1]) && !(x === PRESS[0] && z === PRESS[1])
+  return Number.isInteger(x) && Number.isInteger(z) && Math.abs(x) <= WORLD_X && Math.abs(z) <= WORLD_Z && !(x === SOURCE[0] && z === SOURCE[1]) && !(x === PRESS[0] && z === PRESS[1])
 }
 const invI = 44;
 function impulse(body, r, j) {
@@ -203,7 +266,7 @@ function physicalCan(s, b, dt) {
       }
   }
   for (const k of [0, 2]) {
-    const limit = k === 0 ? 5.39: 3.37;
+    const limit = (k===0?WORLD_X:WORLD_Z)+.38;
     if (Math.abs(b.p[k])>limit) {
       b.p[k] = clamp(b.p[k], -limit, limit);
       b.v[k] *= -.28
@@ -219,6 +282,7 @@ function stepFactory(s, dt, held, onEvent) {
     for (let j = i+1; j<free.length; j++)
       collideCans(free[i], free[j]);
   if(!s.press)s.press=takePressCan(s,PRESS[0],PRESS[1],held,onEvent);
+  stepLoosePlates(s,dt,held,onEvent);
   s.feed += dt;
   if (s.feed >= (s.orders.counts[2] ? 1.45 : 2.5) && s.cans.length<MAX_CANS && !s.cans.some(b => Math.hypot(b.p[0]+3.31, b.p[2]+1)<.51)) {
     s.feed = 0;

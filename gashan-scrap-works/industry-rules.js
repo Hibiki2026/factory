@@ -28,7 +28,7 @@ function createIndustryRules() {
     core: {name:'制御ユニット統合',input:{robot:1,turbine:1,circuit:2},output:{core:1},seconds:22}
   };
   const machines = {
-    press:{name:'プレス台',cost:40,rep:0,power:2,color:'#ef8c48',info:'空き缶を乗せると圧縮し、アルミ板1枚と5 Cを生産。ベルトで自動投入できる。'},
+    press:{name:'プレス台',cost:40,rep:0,power:2,color:'#ef8c48',info:'空き缶を圧縮して5 Cを獲得。アルミ板は後ろの排出口から落ちるので拾って回収できる。'},
     feeder:{name:'供給機',cost:85,rep:2,power:2,color:'#78b7a0',info:'矢印方向へ缶を供給。ベルトを接続して新しいラインに。'},
     cutter:{name:'切断機',cost:25,rep:0,power:2,color:'#4caeac',recipes:['cut']},
     drill:{name:'穴開け機',cost:48,rep:2,power:3,color:'#88abc9',recipes:['drill']},
@@ -88,8 +88,8 @@ function createIndustryRules() {
     m.stats.produced=cleanCounts(raw.stats?.produced);
     for(const id of Object.keys(items))m.stats.shipped[id]=int(raw.stats?.shipped?.[id]);
     const seen=new Set();
-    for(const v of (Array.isArray(raw.machines)?raw.machines:[]).slice(0,60)){
-      if(!v||!own(machines,v.type)||!Number.isInteger(v.x)||!Number.isInteger(v.z)||Math.abs(v.x)>5||Math.abs(v.z)>3||(v.x===-4&&v.z===-1)||(v.x===1&&v.z===-1))continue;
+    for(const v of (Array.isArray(raw.machines)?raw.machines:[]).slice(0,180)){
+      if(!v||!own(machines,v.type)||!Number.isInteger(v.x)||!Number.isInteger(v.z)||Math.abs(v.x)>10||Math.abs(v.z)>6||(v.x===-4&&v.z===-1)||(v.x===1&&v.z===-1))continue;
       const key=v.x+','+v.z;if(seen.has(key))continue;seen.add(key);
       const spec=machines[v.type], recipe=spec.recipes?.includes(v.recipe)?v.recipe:spec.recipes?.[0]||null;
       let job=null;
@@ -103,13 +103,13 @@ function createIndustryRules() {
       if(v.type==='press'){
         const c=v.pressCycle;
         if(c&&Number.isFinite(c.time)&&c.time>=0&&c.time<=1.04)
-          pressCycle={time:c.time,skin:int(c.skin,3),paid:!!c.paid};
+          pressCycle={time:c.time,skin:int(c.skin,3),paid:!!c.paid,emitted:c.emitted===undefined?!!c.paid:!!c.emitted};
         else if(Number.isFinite(v.work)&&v.work>0)
-          pressCycle={time:Math.min(.47,Math.max(0,1.1-v.work)),skin:0,paid:false};
+          pressCycle={time:Math.min(.47,Math.max(0,1.1-v.work)),skin:0,paid:false,emitted:false};
       }
       m.machines.push({type:v.type,x:v.x,z:v.z,dir:int(v.dir,3),level:Math.max(1,int(v.level,5)),wear:finite(v.wear,0,100),recipe,job,buffer,auto:!!v.auto&&!!m.research.logistics,enabled:v.enabled!==false,priority:!!v.priority,bonus:!!v.bonus,pressCycle,work:v.type==='press'?(pressCycle?Math.max(.001,1.04-pressCycle.time):0):finite(v.work,0,5),feed:finite(v.feed,0,10)});
     }
-    for(const v of (Array.isArray(raw.spares)?raw.spares:[]).slice(0,120)){
+    for(const v of (Array.isArray(raw.spares)?raw.spares:[]).slice(0,240)){
       if(!v||!own(machines,v.type))continue;
       const clean=restore({version:1,machines:[{...v,x:0,z:0,job:null,buffer:{},work:0,pressCycle:null}],research:m.research}).machines[0];
       if(clean)m.spares.push({...clean,placed:v.placed!==false});
@@ -195,7 +195,7 @@ function createIndustryRules() {
   };
   const idle=v=>!v.job&&!Object.values(v.buffer||{}).some(Boolean)&&!v.work;
   function buySpare(m,w,type){
-    if(!own(machines,type)||m.rep<machines[type].rep||m.spares.length>=120||w.coins<machines[type].cost)return false;
+    if(!own(machines,type)||m.rep<machines[type].rep||m.spares.length>=240||w.coins<machines[type].cost)return false;
     w.coins-=machines[type].cost;m.spares.push({...machine(m,type,0,0,0),placed:false});return true;
   }
   function sellSpare(m,w,type){
@@ -205,7 +205,7 @@ function createIndustryRules() {
   }
   function recoverMachine(m,v){
     const index=m.machines.indexOf(v);
-    if(index<0||!idle(v)||m.spares.length>=120)return false;
+    if(index<0||!idle(v)||m.spares.length>=240)return false;
     m.machines.splice(index,1);m.spares.push({...v,placed:true});return true;
   }
   function sellMachine(m,w,v){
@@ -214,7 +214,7 @@ function createIndustryRules() {
     const refund=machineRefund(v);m.machines.splice(index,1);w.coins+=refund;return refund;
   }
   function installMachine(m,w,type,x,z,dir){
-    if(!own(machines,type)||!Number.isInteger(x)||!Number.isInteger(z)||Math.abs(x)>5||Math.abs(z)>3||(x===-4&&z===-1)||(x===1&&z===-1)||!Number.isInteger(dir)||dir<0||dir>3||m.machines.length>=60||m.machines.some(v=>v.x===x&&v.z===z))return null;
+    if(!own(machines,type)||!Number.isInteger(x)||!Number.isInteger(z)||Math.abs(x)>10||Math.abs(z)>6||(x===-4&&z===-1)||(x===1&&z===-1)||!Number.isInteger(dir)||dir<0||dir>3||m.machines.length>=180||m.machines.some(v=>v.x===x&&v.z===z))return null;
     const index=m.spares.findIndex(v=>v.type===type);
     let v,cost=0;
     if(index>=0){[v]=m.spares.splice(index,1);}

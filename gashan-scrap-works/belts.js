@@ -7,6 +7,7 @@ function createBeltRules(){
     splitL:{name:'左分岐',cost:7,mark:'↰↑'},
     splitR:{name:'右分岐',cost:7,mark:'↑↱'},
     fork:{name:'T字分岐',cost:8,mark:'↰↱'},
+    split3:{name:'3方向分岐',cost:10,mark:'←↑→'},
     merge:{name:'3方向合流',cost:6,mark:'⇡'}
   };
   const dirs=[[1,0],[0,1],[-1,0],[0,-1]],mod=d=>(d+4)%4;
@@ -14,7 +15,7 @@ function createBeltRules(){
   const info=(s,key)=>s.beltDetails.get(key)||{type:'straight',paid:0,next:0};
   function normalize(raw){
     if(!raw||!valid(raw.type))return {type:'straight',paid:0,next:0};
-    return {type:raw.type,paid:Number.isInteger(raw.paid)?Math.max(0,Math.min(types[raw.type].cost,raw.paid)):0,next:raw.next===1?1:0};
+    return {type:raw.type,paid:Number.isInteger(raw.paid)?Math.max(0,Math.min(types[raw.type].cost,raw.paid)):0,next:Number.isInteger(raw.next)&&raw.next>=0&&raw.next<(raw.type==='split3'?3:2)?raw.next:0};
   }
   const LIMIT=999;
   function restoreStock(raw){
@@ -74,6 +75,7 @@ function createBeltRules(){
     if(type==='splitL')return {ins:[back],outs:[d,left]};
     if(type==='splitR')return {ins:[back],outs:[d,right]};
     if(type==='fork')return {ins:[back],outs:[left,right]};
+    if(type==='split3')return {ins:[back],outs:[d,left,right]};
     if(type==='merge')return {ins:[back,left,right],outs:[d]};
     return {ins:[back],outs:[d]};
   }
@@ -116,7 +118,7 @@ function createBeltRules(){
     let entry=p.ins[0],score=-Infinity;
     for(const q of p.ins){const d=dirs[q],v=(x*d[0]+z*d[1])-.20*(vx*d[0]+vz*d[1]);if(v>score){score=v;entry=q;}}
     const exit=p.outs[meta.next%p.outs.length];
-    if(p.outs.length===2){meta.next=1-meta.next;s.beltDetails.set(key,meta);}
+    if(p.outs.length>1){meta.next=(meta.next+1)%p.outs.length;s.beltDetails.set(key,meta);}
     const track=path(entry,exit);
     return {key,type:meta.type,dir,entry,exit,t:nearest(track,x,z)};
   }

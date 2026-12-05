@@ -91,7 +91,7 @@ const camera = {
   }
 };
 const sun = unit([-.65, 1, .44]), sunR = unit(cross([0, 1, 0], sun)), sunU = cross(sun, sunR);
-const lightMatrix = new Float32Array([sunR[0]/14, sunU[0]/14, -sun[0]/24, 0, sunR[1]/14, sunU[1]/14, -sun[1]/24, 0, sunR[2]/14, sunU[2]/14, -sun[2]/24, 0, 0, 0, 0, 1]);
+const lightMatrix = new Float32Array([sunR[0]/23, sunU[0]/23, -sun[0]/24, 0, sunR[1]/23, sunU[1]/23, -sun[1]/24, 0, sunR[2]/23, sunU[2]/23, -sun[2]/24, 0, 0, 0, 0, 1]);
 class Renderer {
   constructor(cv) {
     this.cv = cv;
