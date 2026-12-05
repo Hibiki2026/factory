@@ -29,6 +29,8 @@ try {
 const ui = {
   mode: 'hand',
   dir: 0,
+  beltType: 'straight',
+  placingMachine: false,
   hover: null,
   hoverCan: null,
   held: null,
@@ -48,12 +50,16 @@ function restore() {
     if (!d || d.v !== 1 || !Array.isArray(d.belts))
       return false;
     state.belts.clear();
+    state.beltDetails.clear();
     for (const row of d.belts) {
       if (!Array.isArray(row))
         continue;
-      const [x, z, dir] = row;
-      if (allowedCell(x, z) && Number.isInteger(dir) && dir >= 0 && dir<4)
-        state.belts.set(cellKey(x, z), dir)
+      const [x, z, dir, type, paid, next] = row;
+      if (allowedCell(x, z) && Number.isInteger(dir) && dir >= 0 && dir<4) {
+        const k=cellKey(x,z);
+        state.belts.set(k,dir);
+        state.beltDetails.set(k,beltRules.normalize({type,paid,next}));
+      }
     }
     state.plates = Number.isSafeInteger(d.plates) && d.plates >= 0 ? d.plates: 0;
     state.orders = initOrders(d.orders, state.plates);
@@ -75,7 +81,13 @@ function restore() {
       b.q = v.q;
       b.v = v.v;
       b.w = v.w;
-      b.skin = Number.isInteger(v.skin) ? clamp(v.skin, 0, 3): 0
+      b.skin = Number.isInteger(v.skin) ? clamp(v.skin, 0, 3): 0;
+      const key=cellKey(...cellAt(b.p[0],b.p[2])),d=state.belts.get(key),type=beltRules.info(state,key).type,r=v.route;
+      if(r && d!==undefined && type!=='straight' && r.key===key && r.dir===d && r.type===type) {
+        const ports=beltRules.ports(type,d);
+        if(ports.ins.includes(r.entry)&&ports.outs.includes(r.exit)&&Number.isFinite(r.t))
+          b.beltRoute={key,dir:d,type,entry:r.entry,exit:r.exit,t:clamp(r.t,0,1)};
+      }
     }
     if (d.press && Number.isFinite(d.press.time) && d.press.time<1.04 && d.press.time >= 0)
       state.press = {time: d.press.time, skin: clamp(Math.trunc(d.press.skin) || 0, 0, 3), paid: !!d.press.paid};
@@ -88,13 +100,17 @@ function save() {
   try {
     localStorage.setItem(storageKey, JSON.stringify( {
       v: 1,
-      belts: [...state.belts].map(([k, d]) => [...k.split(',').map(Number), d]),
-      cans: state.cans.map(( {p, q, v, w, skin}) => ( {
+      belts: [...state.belts].map(([k,d]) => {
+        const a=beltRules.info(state,k);
+        return [...k.split(',').map(Number),d,a.type,a.paid,a.next];
+      }),
+      cans: state.cans.map(( {p, q, v, w, skin, beltRoute}) => ( {
         p,
         q,
         v,
         w,
-        skin
+        skin,
+        route: beltRoute
       })),
       press: state.press,
       plates: state.plates,
@@ -194,7 +210,7 @@ function factoryEvent(kind) {
 }
 function updateHint() {
   const hasItem = state.slots[ui.selected];
-  $('#hint').textContent = ui.mode === 'build' ? '床をタップしてベルトを設置': ui.mode === 'erase' ? '撤去するベルトをタップ': hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
+  $('#hint').textContent = ui.mode === 'build' ? beltRules.types[ui.beltType].name+' '+beltRules.types[ui.beltType].cost+' C · 床をタップ': ui.mode === 'erase' ? '撤去する設備・ベルトをタップ': hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
 }
 function refreshWallet() {
   const price = prices[state.slots.length-1], btn = $('#expand');
@@ -310,6 +326,7 @@ function releaseHold(withVelocity = true) {
   if (!ui.held)
     return;
   const b = ui.held;
+  delete b.beltRoute;
   const v = gesture?.velocity || [0, 0, 0];
   if (ui.drop)
     b.p[0] = ui.drop[0], b.p[2] = ui.drop[2];
@@ -334,6 +351,7 @@ function mode(name) {
   ui.hover = null;
   ui.hoverCan = null;
   $('#buildopts').hidden = name !== 'build';
+  $('#beltPicker').hidden = name !== 'build';
   $('#rackButton').hidden = name !== 'hand';
   for (const b of document.querySelectorAll('[data-mode]')) {
     const on = b.dataset.mode === name;
@@ -344,8 +362,20 @@ function mode(name) {
   updateDirection()
 }
 function updateDirection() {
-  $('#direction').textContent = ['東向き', '南向き', '西向き', '北向き'][ui.dir]
+  const dirs=['東','南','西','北'];
+  if(ui.placingMachine) {$('#direction').textContent=dirs[ui.dir]+'向き';return;}
+  const ports=beltRules.ports(ui.beltType,ui.dir);
+  $('#direction').textContent=ports.ins.map(d=>dirs[d]).join('・')+' → '+ports.outs.map(d=>dirs[d]).join('・');
+  $('#beltPrice').textContent=beltRules.types[ui.beltType].cost+' C';
 }
+const beltSelect=$('#beltType');
+for(const [id,a] of Object.entries(beltRules.types)){
+  const opt=document.createElement('option');
+  opt.value=id;opt.textContent=a.mark+' '+a.name+' · '+a.cost+' C';
+  beltSelect.append(opt);
+}
+beltSelect.value=ui.beltType;
+beltSelect.onchange=()=>{if(beltRules.valid(beltSelect.value)){ui.beltType=beltSelect.value;updateDirection();updateHint();}};
 function rotate() {
   ui.dir = (ui.dir+1)%4;
   updateDirection();
@@ -364,17 +394,24 @@ function editCell(cell) {
   }
   const k = cellKey(x, z);
   if (ui.mode === 'build') {
-    state.belts.set(k, ui.dir);
+    const existed=state.belts.has(k), old=beltRules.info(state,k).type;
+    const cost=beltRules.place(state,k,ui.dir,ui.beltType);
+    if(cost===null){notice('あと '+Math.max(0,beltRules.quote(state,k,ui.beltType)-state.coins)+' C 必要');return;}
+    if(cost>0)notice(beltRules.types[ui.beltType].name+' を設置 −'+cost+' C');
+    else if(existed&&old===ui.beltType)notice('向きを変更（無料）');
+    else notice(beltRules.types[ui.beltType].name+' に交換');
     for (const b of state.cans) {
       if (Math.abs(b.p[0]-x)<.50 && Math.abs(b.p[2]-z)<.48 && b.p[1]<DECK+R)
         b.p[1] = DECK+HALF+.018
     }
     ping(290, .105, .038, 'triangle', 110)
   } else {
-    if (!state.belts.delete(k))
-      return;
+    const refund=beltRules.remove(state,k);
+    if(refund===null)return;
+    notice('ベルトを撤去'+(refund?' ＋'+refund+' C':''));
     ping(165, .13, .032)
   }
+  refreshWallet();
   renderer.setFixed(staticYard(state));
   dirty = true;
   save()
@@ -593,7 +630,7 @@ stick.onpointerup = stick.onpointercancel = stick.onlostpointercapture = e => {
 };
 const moveCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
 window.onkeydown = e => {
-  if ($('#bench').open) return;
+  if ($('#bench').open || e.target?.matches?.('select,input,textarea')) return;
   if (e.metaKey || e.ctrlKey || e.altKey)
     return;
   if (e.code === 'Escape') {

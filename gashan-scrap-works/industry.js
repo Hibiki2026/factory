@@ -241,7 +241,7 @@ function industryStart(){
     if(a==='station'){selected=id;tab='stations';render();return;}
     if(a==='build'){
       const t=T[id];if(!t||M.rep<t.rep||state.coins<t.cost||owned()>=60)return;
-      dialog.close();mode('build');buildType=id;updateHint();notice(t.name+'：空いている床をタップ');return;
+      dialog.close();mode('build');buildType=id;ui.placingMachine=true;$('#beltPicker').hidden=true;updateDirection();updateHint();notice(t.name+'：空いている床をタップ');return;
     }
     if(a==='reroll'){M.offers=[];R.fill(M);persist('注文一覧を更新');return;}
     if(a==='accept'){
@@ -297,7 +297,7 @@ function industryStart(){
   dialog.addEventListener('close',()=>{calibration=null;pointerDown=false;keys.clear();resetStick();save();});
   el('#openIndustry').onclick=()=>open();
   const originalMode=mode, originalEdit=editCell, originalHint=updateHint, originalCellFromPoint=cellFromPoint;
-  mode=function(name){buildType=null;originalMode(name);labels.classList.toggle('ind-noclick',name!=='hand');};
+  mode=function(name){buildType=null;ui.placingMachine=false;originalMode(name);labels.classList.toggle('ind-noclick',name!=='hand');};
   updateHint=function(){originalHint();if(buildType&&ui.mode==='build')el('#hint').textContent=T[buildType].name+'を配置：空きマスをタップ';};
   cellFromPoint=function(x,y){
     const hit=camera.plane(x,y,DECK),c=cellAt(hit[0],hit[2]);

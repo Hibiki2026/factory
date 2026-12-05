@@ -148,6 +148,64 @@ function beltMesh(m, x, z, index) {
     }
   }
 }
+function junctionRoutes(type,dir){
+  const p=beltRules.ports(type,dir),routes=[];
+  for(const i of p.ins)for(const o of p.outs)routes.push(beltRules.path(i,o));
+  return {ports:p,routes};
+}
+function junctionMesh(m,x,z,type,dir){
+  const {ports,routes}=junctionRoutes(type,dir);
+  const B=(a,h,b,sz,col)=>m.box([x+a,h,z+b],sz,col);
+  for(const a of [-.34,.34])for(const b of [-.34,.34]){
+    B(a,.13,b,[.085,.26,.085],paint.steel);B(a,.025,b,[.15,.045,.15],paint.dark);
+  }
+  B(0,.27,0,[.98,.15,.98],paint.steel);
+  B(0,.385,0,[.99,.09,.99],paint.rubber);
+  const opened=new Set([...ports.ins,...ports.outs]);
+  for(let d=0;d<4;d++){
+    if(opened.has(d))continue;
+    const f=DIRECTIONS[d],side=[-f[2],0,f[0]];
+    m.box([x+f[0]*.462,.438,z+f[2]*.462],[.055,.10,.96],'#71aba7',[f,[0,1,0],side]);
+    m.box([x+f[0]*.462,.49,z+f[2]*.462],[.065,.025,.27],paint.gold,[f,[0,1,0],side]);
+  }
+  const curve=type==='left'||type==='right';
+  if(curve){
+    const path=routes[0];
+    for(let i=1;i<=12;i++){
+      const p=beltRules.sample(path,(i-.5)/13),f=[p.dx,0,p.dz],side=[-p.dz,0,p.dx];
+      if(Math.abs(p.x)>.43||Math.abs(p.z)>.43)continue;
+      m.box([x+p.x,.433,z+p.z],[.095,.012,.60],'#516d6c',[f,[0,1,0],side]);
+      for(const sign of [-1,1]){
+        const xx=p.x+side[0]*.33*sign,zz=p.z+side[2]*.33*sign;
+        if(Math.abs(xx)<.47&&Math.abs(zz)<.47)
+          m.box([x+xx,.466,z+zz],[.095,.058,.042],'#80b6ae',[f,[0,1,0],side]);
+      }
+    }
+  }
+  for(const d of ports.ins){
+    const f=DIRECTIONS[d],side=[-f[2],0,f[0]];
+    m.box([x+f[0]*.455,.437,z+f[2]*.455],[.06,.022,.59],'#9db1a6',[f,[0,1,0],side]);
+  }
+  for(const d of ports.outs){
+    const f=DIRECTIONS[d];
+    arrowMark(m,x+f[0]*.30,.464,z+f[2]*.30,d,.35,paint.gold);
+  }
+}
+function junctionMotion(m,x,z,type,dir,time){
+  const {ports,routes}=junctionRoutes(type,dir),used=new Set();
+  for(const route of routes)for(let i=0;i<8;i++){
+    const t=((i/8+time*.85)%1);
+    const p=beltRules.sample(route,t);
+    if(Math.abs(p.x)>.45||Math.abs(p.z)>.45)continue;
+    const key=Math.round(p.x*12)+','+Math.round(p.z*12);
+    if(used.has(key))continue;used.add(key);
+    const f=[p.dx,0,p.dz],side=[-p.dz,0,p.dx];
+    m.box([x+p.x,.449,z+p.z],[.019,.008,.39],'#8ba29e',[f,[0,1,0],side]);
+  }
+  for(const d of ports.outs){
+    const f=DIRECTIONS[d];arrowMark(m,x+f[0]*.30,.474,z+f[2]*.30,d,.33,'#f4cf83');
+  }
+}
 function feeder(m) {
   const x = SOURCE[0], z = SOURCE[1], B = (a, y, b, sz, c) => m.box([x+a, y, z+b], sz, c);
   B(0, .13, 0, [.95, .26, .94], paint.dark);
@@ -208,6 +266,8 @@ function staticYard(s) {
   if (s.orders.counts[2]) m.box([-4.23,1.25,-1.42],[.43,.24,.31], paint.orange);
   for (const [k, d] of s.belts) {
     const [x, z] = k.split(',').map(Number);
+    const type=beltRules.info(s,k).type;
+    if(type!=='straight'){junctionMesh(m,x,z,type,d);continue;}
     beltMesh(m, x, z, d);
     if (s.orders.counts[1]) {
       const [dx,,dz] = DIRECTIONS[d];
@@ -258,7 +318,9 @@ function ring(m, x, y, z, r, col) {
 function liveYard(s, ui, time) {
   const m = new Mesh();
   for (const [k, index] of s.belts) {
-    const [x, z] = k.split(',').map(Number), dir = DIRECTIONS[index], side = [-dir[2], 0, dir[0]], mat = [dir, [0, 1, 0], side];
+    const [x,z]=k.split(',').map(Number),type=beltRules.info(s,k).type;
+    if(type!=='straight'){junctionMotion(m,x,z,type,index,time);continue;}
+    const dir = DIRECTIONS[index], side = [-dir[2], 0, dir[0]], mat = [dir, [0, 1, 0], side];
     for (let i = 0; i<7; i++) {
       const a = ((i/7+time*.96)%1)-.5;
       m.box([x+a*dir[0], DECK+.005, z+a*dir[2]], [.020, .009, .77], '#687f7c', mat)
@@ -309,13 +371,21 @@ function liveYard(s, ui, time) {
     for (let z = -3.5; z <= 3.5; z++)
       m.box([0, .017, z], [11, .007, .016], '#80a496');
     if (ui.hover) {
-      const [x, z] = ui.hover, ok = allowedCell(x, z), level = (s.belts.has(cellKey(x, z)) ? DECK: 0)+.03, c = (!ok || ui.mode === 'erase') ? '#fa794b': '#338d77';
+      const [x,z]=ui.hover,key=cellKey(x,z),ok=allowedCell(x,z)&&!industryMachineAt(s,x,z),level=(s.belts.has(key)?DECK:0)+.03;
+      const affordable=ui.placingMachine||s.coins>=beltRules.quote(s,key,ui.beltType);
+      const c=(!ok||ui.mode==='erase'||!affordable)?'#fa794b':'#338d77';
       for (const i of [-.48, .48]) {
         m.box([x+i, level, z], [.038, .018, .97], c);
         m.box([x, level, z+i], [.97, .018, .038], c)
       }
-      if (ok && ui.mode === 'build')
-        arrowMark(m, x, level+.012, z, ui.dir, .9, c)
+      if(ok&&ui.mode==='build'){
+        if(ui.placingMachine||ui.beltType==='straight')arrowMark(m,x,level+.012,z,ui.dir,.9,c);
+        else{
+          const p=beltRules.ports(ui.beltType,ui.dir);
+          for(const d of p.ins){const f=DIRECTIONS[d];arrowMark(m,x+f[0]*.28,level+.02,z+f[2]*.28,(d+2)%4,.45,'#81c9ba');}
+          for(const d of p.outs){const f=DIRECTIONS[d];arrowMark(m,x+f[0]*.28,level+.02,z+f[2]*.28,d,.45,c);}
+        }
+      }
     }
   }
   if (ui.hoverCan && !ui.held && ui.mode === 'hand') {

@@ -4,6 +4,7 @@ const cellKey = (x, z) => x+','+z, cellAt = (x, z) => [Math.floor(x+.5), Math.fl
 function emptyState() {
   return {
     belts: new Map([['-3,-1', 0], ['-2,-1', 0]]),
+    beltDetails: new Map(),
     cans: [],
     plates: 0,
     orders: initOrders(null, 0),
@@ -38,6 +39,8 @@ function createCan(s, p, lean = .23) {
 function deckAt(s, x, z) {
   const [cx, cz] = cellAt(x, z), d = s.belts.get(cellKey(cx, cz));
   if (d !== undefined) {
+    const type=beltRules.info(s,cellKey(cx,cz)).type;
+    if(type!=='straight')return {h:DECK,dir:[0,0,0],cx,cz,special:true};
     const dir = DIRECTIONS[d], lateral = (x-cx)*dir[2]-(z-cz)*dir[0];
     if (Math.abs(lateral)<.445)
       return {h: DECK, dir, cx, cz}
@@ -93,10 +96,25 @@ function collideCans(a, b) {
   b.p = add(b.p, fix)
 }
 const rimAngles = Array.from( {length: 8}, (_, i) => [Math.cos(i*Math.PI/4)*R, Math.sin(i*Math.PI/4)*R]);
+function routeSpecialBelt(s,b){
+  const [x,z]=cellAt(b.p[0],b.p[2]),key=cellKey(x,z),dir=s.belts.get(key);
+  const type=beltRules.info(s,key).type;
+  if(dir===undefined||type==='straight'||b.p[1]<DECK+.065||b.p[1]>DECK+.38){
+    delete b.beltRoute;return null;
+  }
+  const old=b.beltRoute;
+  if(!old||old.key!==key||old.dir!==dir||old.type!==type){
+    b.beltRoute=beltRules.enter(s,key,dir,b.p[0]-x,b.p[2]-z,b.v[0],b.v[2]);
+    dirty=true;
+  }
+  const [dx,dz]=beltRules.steer(b.beltRoute,b.p[0]-x,b.p[2]-z);
+  return [dx,0,dz];
+}
 function physicalCan(s, b, dt) {
   b.v[1] -= 9.81*dt;
   b.p = add(b.p, mul(b.v, dt));
   b.q = turn(b.q, b.w, dt);
+  const special=routeSpecialBelt(s,b);
   const m = quatMat(b.q), hits = [];
   let maxDepth = 0, belt = null;
   for (const h of [-HALF, HALF])
@@ -108,7 +126,7 @@ function physicalCan(s, b, dt) {
         continue;
       if (onDeck && deck.dir.some(Boolean))
         belt = deck;
-      hits.push( {r, depth, speed: onDeck ? mul(deck.dir, 1.02): [0, 0, 0]});
+      hits.push( {r, depth, speed: onDeck ? mul(deck.special&&special?special:deck.dir, 1.02): [0, 0, 0]});
       maxDepth = Math.max(depth, maxDepth)
     }
   hits.sort((a, b) => b.depth-a.depth);
@@ -119,14 +137,14 @@ function physicalCan(s, b, dt) {
     if (second)
       resolveSurface(b, second.r, [0, 1, 0], second.speed, second.depth, dt);
     b.p[1] += Math.max(0, maxDepth-.002)*.39;
-    let drag = Math.exp(-dt*(belt ? .8: 2.65));
+    let drag = Math.exp(-dt*(belt||special ? .8: 2.65));
     b.w = mul(b.w, drag);
-    if (!belt) {
+    if (!belt&&!special) {
       b.v[0] *= Math.exp(-dt*1.6);
       b.v[2] *= Math.exp(-dt*1.6)
     }
   }
-  if (belt) {
+  if (belt&&!special) {
     const d = belt.dir, side = [-d[2], 0, d[0]], offset = dot(sub(b.p, [belt.cx, 0, belt.cz]), side), neighbor = deckAt(s, b.p[0]+side[0]*Math.sign(offset)*.29, b.p[2]+side[2]*Math.sign(offset)*.29);
     if (s.orders.counts[1] && Math.abs(offset) > .22) {
       const sideSpeed = dot(b.v,side);
@@ -139,6 +157,12 @@ function physicalCan(s, b, dt) {
       b.v = sub(b.v, mul(side, Math.sign(offset)*Math.min(.065, (Math.abs(offset)-.3)*.5)))
     }
   }
+  if(special&&hits.length){
+    const a=1-Math.exp(-dt*16);
+    b.v[0]+=(special[0]*1.02-b.v[0])*a;
+    b.v[2]+=(special[2]*1.02-b.v[2])*a;
+    b.w[1]*=Math.exp(-dt*3);
+  }
   // Vertical frame faces keep fallen cans from passing through a raised belt.
   if (b.p[1]<DECK-.025) {
     const [cx, cz] = cellAt(b.p[0], b.p[2]);
@@ -147,7 +171,8 @@ function physicalCan(s, b, dt) {
         const dir = s.belts.get(cellKey(x, z)), isPress = x === PRESS[0] && z === PRESS[1], isFeed = x === SOURCE[0] && z === SOURCE[1];
         if (dir === undefined && !isPress && !isFeed)
           continue;
-        const extX = dir === undefined ? .45: dir%2 ? .42: .49, extZ = dir === undefined ? .45: dir%2 ? .49: .42, dx = b.p[0]-x, dz = b.p[2]-z, px = extX+R-Math.abs(dx), pz = extZ+R-Math.abs(dz);
+        const junction=dir!==undefined&&beltRules.info(s,cellKey(x,z)).type!=='straight';
+        const extX = junction?.49:dir === undefined ? .45: dir%2 ? .42: .49, extZ = junction?.49:dir === undefined ? .45: dir%2 ? .49: .42, dx = b.p[0]-x, dz = b.p[2]-z, px = extX+R-Math.abs(dx), pz = extZ+R-Math.abs(dz);
         if (px <= 0 || pz <= 0)
           continue;
         const n = px<pz ? [Math.sign(dx) || 1, 0, 0]: [0, 0, Math.sign(dz) || 1];
