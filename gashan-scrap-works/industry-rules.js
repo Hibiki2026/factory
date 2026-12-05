@@ -28,8 +28,8 @@ function createIndustryRules() {
     core: {name:'制御ユニット統合',input:{robot:1,turbine:1,circuit:2},output:{core:1},seconds:22}
   };
   const machines = {
-    press:{name:'追加プレス台',cost:40,rep:0,power:2,color:'#ef8c48',info:'床やベルトから缶を落とすと板に加工。既存プレスとは別に動作。'},
-    feeder:{name:'追加供給機',cost:85,rep:2,power:2,color:'#78b7a0',info:'矢印方向へ缶を供給。ベルトを接続して新しいラインに。'},
+    press:{name:'プレス台',cost:40,rep:0,power:2,color:'#ef8c48',info:'空き缶を乗せると圧縮し、アルミ板1枚と5 Cを生産。ベルトで自動投入できる。'},
+    feeder:{name:'供給機',cost:85,rep:2,power:2,color:'#78b7a0',info:'矢印方向へ缶を供給。ベルトを接続して新しいラインに。'},
     cutter:{name:'切断機',cost:25,rep:0,power:2,color:'#4caeac',recipes:['cut']},
     drill:{name:'穴開け機',cost:48,rep:2,power:3,color:'#88abc9',recipes:['drill']},
     bender:{name:'曲げ加工機',cost:58,rep:2,power:3,color:'#80bb85',recipes:['bend']},
@@ -99,11 +99,19 @@ function createIndustryRules() {
       }
       let buffer={};
       for(const k of Object.keys(cleanCounts(v.buffer,1000)))if(spec.recipes?.some(id=>Object.hasOwn(recipes[id].output,k)))buffer[k]=int(v.buffer[k],1000);
-      m.machines.push({type:v.type,x:v.x,z:v.z,dir:int(v.dir,3),level:Math.max(1,int(v.level,5)),wear:finite(v.wear,0,100),recipe,job,buffer,auto:!!v.auto&&!!m.research.logistics,enabled:v.enabled!==false,priority:!!v.priority,bonus:!!v.bonus,work:finite(v.work,0,5),feed:finite(v.feed,0,10)});
+      let pressCycle=null;
+      if(v.type==='press'){
+        const c=v.pressCycle;
+        if(c&&Number.isFinite(c.time)&&c.time>=0&&c.time<=1.04)
+          pressCycle={time:c.time,skin:int(c.skin,3),paid:!!c.paid};
+        else if(Number.isFinite(v.work)&&v.work>0)
+          pressCycle={time:Math.min(.47,Math.max(0,1.1-v.work)),skin:0,paid:false};
+      }
+      m.machines.push({type:v.type,x:v.x,z:v.z,dir:int(v.dir,3),level:Math.max(1,int(v.level,5)),wear:finite(v.wear,0,100),recipe,job,buffer,auto:!!v.auto&&!!m.research.logistics,enabled:v.enabled!==false,priority:!!v.priority,bonus:!!v.bonus,pressCycle,work:v.type==='press'?(pressCycle?Math.max(.001,1.04-pressCycle.time):0):finite(v.work,0,5),feed:finite(v.feed,0,10)});
     }
     for(const v of (Array.isArray(raw.spares)?raw.spares:[]).slice(0,120)){
       if(!v||!own(machines,v.type))continue;
-      const clean=restore({version:1,machines:[{...v,x:0,z:0,job:null,buffer:{},work:0}],research:m.research}).machines[0];
+      const clean=restore({version:1,machines:[{...v,x:0,z:0,job:null,buffer:{},work:0,pressCycle:null}],research:m.research}).machines[0];
       if(clean)m.spares.push({...clean,placed:v.placed!==false});
     }
     const ids=new Set();
@@ -119,7 +127,7 @@ function createIndustryRules() {
   const consume=(m,w,inputs)=>{for(const [k,n] of Object.entries(inputs))add(m,w,k,-n);};
   function machine(m,type,x,z,dir){
     const spec=machines[type];
-    return {type,x,z,dir,level:1,wear:0,recipe:spec.recipes?.[0]||null,job:null,buffer:{},auto:false,enabled:true,priority:false,bonus:false,work:0,feed:0};
+    return {type,x,z,dir,level:1,wear:0,recipe:spec.recipes?.[0]||null,job:null,buffer:{},auto:false,enabled:true,priority:false,bonus:false,pressCycle:null,work:0,feed:0};
   }
   const rate=(m,v)=> (1+(v.level-1)*.25)*(m.research.precision?1/.85:1);
   const need=(v)=>machines[v.type].power?machines[v.type].power+Math.floor((v.level-1)/2):0;

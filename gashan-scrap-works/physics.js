@@ -1,6 +1,25 @@
 "use strict";
 const DIRECTIONS = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]], DECK = .43, R = .151, HALF = .192, PRESS = [1, -1], SOURCE = [-4, -1], MAX_CANS = 22;
 const cellKey = (x, z) => x+','+z, cellAt = (x, z) => [Math.floor(x+.5), Math.floor(z+.5)];
+const PRESS_CYCLE=1.04;
+function isPressCell(s,x,z){
+  return (x===PRESS[0]&&z===PRESS[1])||(typeof industryMachineAt==='function'&&industryMachineAt(s,x,z)?.type==='press');
+}
+function advancePress(s,cycle,dt,x,z,onEvent){
+  if(!cycle)return null;
+  cycle.time+=dt;
+  if(!cycle.paid&&cycle.time>=.48){
+    cycle.paid=true;s.plates++;onEvent('plate',x,z);
+  }
+  return cycle.time>PRESS_CYCLE?null:cycle;
+}
+function takePressCan(s,x,z,held,onEvent,exclude=null){
+  const expanded=!!s.orders.counts[0];
+  const b=s.cans.find(c=>c!==held&&(!exclude||!exclude.has(c))&&Math.abs(c.p[0]-x)<(expanded?.49:.37)&&Math.abs(c.p[2]-z)<(expanded?.48:.38)&&c.p[1]<DECK+.31&&c.p[1]>DECK-.02);
+  if(!b)return null;
+  s.cans.splice(s.cans.indexOf(b),1);onEvent('press',x,z);
+  return {time:0,skin:b.skin,paid:false};
+}
 function emptyState() {
   return {
     belts: new Map([['-3,-1', 0], ['-2,-1', 0]]),
@@ -46,7 +65,7 @@ function deckAt(s, x, z) {
     if (Math.abs(lateral)<.445)
       return {h: DECK, dir, cx, cz}
   }
-  if (cx === PRESS[0] && cz === PRESS[1] && Math.abs(z-cz)<.46)
+  if (isPressCell(s,cx,cz) && Math.abs(z-cz)<.46)
     return {h: DECK, dir: [0, 0, 0], cx, cz};
   return null
 }
@@ -169,7 +188,7 @@ function physicalCan(s, b, dt) {
     const [cx, cz] = cellAt(b.p[0], b.p[2]);
     for (let x = cx-1; x <= cx+1; x++)
       for (let z = cz-1; z <= cz+1; z++) {
-        const dir = s.belts.get(cellKey(x, z)), isPress = x === PRESS[0] && z === PRESS[1], isFeed = x === SOURCE[0] && z === SOURCE[1];
+        const dir = s.belts.get(cellKey(x, z)), isPress = isPressCell(s,x,z), isFeed = x === SOURCE[0] && z === SOURCE[1];
         if (dir === undefined && !isPress && !isFeed)
           continue;
         const junction=dir!==undefined&&beltRules.info(s,cellKey(x,z)).type!=='straight';
@@ -192,30 +211,14 @@ function physicalCan(s, b, dt) {
   }
 }
 function stepFactory(s, dt, held, onEvent) {
-  if (s.press) {
-    s.press.time += dt;
-    if (!s.press.paid && s.press.time >= .48) {
-      s.press.paid = true;
-      s.plates++;
-      onEvent('plate')
-    }
-    if (s.press.time>1.04)
-      s.press = null
-  }
+  s.press=advancePress(s,s.press,dt,PRESS[0],PRESS[1],onEvent);
   const free = s.cans.filter(b => b !== held);
   for (const b of free)
     physicalCan(s, b, dt);
   for (let i = 0; i<free.length; i++)
     for (let j = i+1; j<free.length; j++)
       collideCans(free[i], free[j]);
-  if (!s.press) {
-    const b = free.find(c => Math.abs(c.p[0]-PRESS[0])<(s.orders.counts[0] ? .49 : .37) && Math.abs(c.p[2]-PRESS[1])<(s.orders.counts[0] ? .48 : .38) && c.p[1]<DECK+.31 && c.p[1]>DECK-.02);
-    if (b) {
-      s.press = {time: 0, skin: b.skin, paid: false};
-      s.cans.splice(s.cans.indexOf(b), 1);
-      onEvent('press')
-    }
-  }
+  if(!s.press)s.press=takePressCan(s,PRESS[0],PRESS[1],held,onEvent);
   s.feed += dt;
   if (s.feed >= (s.orders.counts[2] ? 1.45 : 2.5) && s.cans.length<MAX_CANS && !s.cans.some(b => Math.hypot(b.p[0]+3.31, b.p[2]+1)<.51)) {
     s.feed = 0;

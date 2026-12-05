@@ -232,8 +232,8 @@ function feeder(m) {
   for (const b of [-.22, .22])
     m.beam([x+.34, .75, z+b], [x+.68, .65, z+b], .075, .043, paint.gold);
 }
-function pressFrame(m) {
-  const x = PRESS[0], z = PRESS[1], B = (a, y, b, sz, c) => m.box([x+a, y, z+b], sz, c);
+function pressFrame(m,x=PRESS[0],z=PRESS[1]) {
+  const B = (a, y, b, sz, c) => m.box([x+a, y, z+b], sz, c);
   B(0, .115, 0, [1.12, .23, 1.08], paint.dark);
   B(0, .30, 0, [1.04, .20, 1.01], paint.orange);
   B(0, .405, 0, [1.02, .05, .94], paint.metal);
@@ -315,6 +315,24 @@ function ring(m, x, y, z, r, col) {
     m.beam([x+r*Math.cos(a), y, z+r*Math.sin(a)], [x+r*Math.cos(b), y, z+r*Math.sin(b)], .015, .018, col)
   }
 }
+function pressMotion(m,x,z,cycle){
+  const t=cycle?.time??0;
+  let stroke=0;
+  if(t>.16&&t<.73)stroke=t<.39?clamp((t-.16)/.23,0,1):1;
+  else if(t>=.73)stroke=clamp(1-(t-.73)/.27,0,1);
+  const y=1.11-stroke*.58;
+  m.tube([x,y+.04,z-.08],[x,1.42,z-.08],.115,paint.metal,14);
+  m.box([x,y,z-.055],[.64,.12,.57],paint.dark);
+  m.box([x,y-.065,z-.055],[.67,.035,.61],paint.metal);
+  if(cycle&&t<.45){
+    const yScale=1-stroke*.85;
+    canMesh(m,[x,DECK+HALF*yScale,z],[[1,0,0],[0,yScale,0],[0,0,1]],cycle.skin);
+  }
+  if(cycle&&t>.46){
+    const exit=clamp((t-.58)/.46,0,1);
+    m.box([x+exit*.86,DECK+.055-exit*.17,z],[.40,.06,.31],paint.metal);
+  }
+}
 function liveYard(s, ui, time) {
   const m = new Mesh();
   for (const [k, index] of s.belts) {
@@ -327,25 +345,7 @@ function liveYard(s, ui, time) {
     }
     arrowMark(m, x, DECK+.014, z, index, .42, '#d4cd9a')
   }
-  const t = s.press?.time ?? 0;
-  let stroke = 0;
-  if (t>.16 && t<.73)
-    stroke = t<.39 ? clamp((t-.16)/.23, 0, 1): 1;
-  else if (t >= .73)
-    stroke = clamp(1-(t-.73)/.27, 0, 1);
-  const y = 1.11-stroke*.58;
-  m.tube([1, y+.04, -1.08], [1, 1.42, -1.08], .115, paint.metal, 14);
-  m.box([1, y, -1.055], [.64, .12, .57], paint.dark);
-  m.box([1, y-.065, -1.055], [.67, .035, .61], paint.metal);
-  if (s.press && t<.45) {
-    const yScale = 1-stroke*.85;
-    const mat = [[1, 0, 0], [0, yScale, 0], [0, 0, 1]];
-    canMesh(m, [1, DECK+HALF*yScale, -1], mat, s.press.skin)
-  }
-  if (s.press && t>.46) {
-    let exit = clamp((t-.58)/.46, 0, 1);
-    m.box([1+exit*.86, DECK+.055-exit*.17, -1], [.40, .06, .31], paint.metal)
-  }
+  pressMotion(m,PRESS[0],PRESS[1],s.press);
   if (s.orders.stock) {
     const n = Math.min(8, s.orders.stock);
     for (let i = 0; i<n; i++) {

@@ -90,7 +90,7 @@ function industryStart(){
   function build(){
     return block('建設カタログ','持ち物にある設備は無料で設置できる。購入だけして持ち物に入れておくこともできる。','<div class="ind-cards">'+Object.entries(T).map(([id,s])=>{
       const held=R.spareCount(M,id),lock=M.rep<s.rep&&!held;
-      const count=M.machines.filter(v=>v.type===id).length;
+      const count=M.machines.filter(v=>v.type===id).length+Number(id==='press');
       return '<article class="ind-card"><div class="ind-card-head"><i class="ind-machine-icon" style="--machine:'+s.color+'">▣</i><div><h4>'+s.name+'</h4><small>設置済み '+count+' 台 ・ 所持 '+held+' 台 ・ '+(s.power?s.power+' kW':'発電設備')+'</small></div>'+pill(lock?'評判 '+s.rep+' で解放':price(s.cost),lock?'muted':'good')+'</div><p>'+(s.info||s.recipes.map(recipeText).join('<br>'))+'</p>'+'<div class="ind-row">'+button(lock?'未解放':held?'持ち物から配置':state.coins<s.cost?'コイン不足':'購入して配置','build',id,lock||(!held&&state.coins<s.cost)||owned()>=60,'primary')+button('持ち物に購入','buyMachine',id,M.rep<s.rep||state.coins<s.cost||M.spares.length>=120)+'</div></article>';
     }).join('')+'</div>');
   }
@@ -110,7 +110,7 @@ function industryStart(){
         '<div class="ind-line"><div><b>摩耗率 '+Math.round(v.wear)+'%</b><small>100%になると新規加工が停止。</small></div>'+button('修理 '+price(R.repairCost(M,v)),'repair',k(v),v.wear<=0||state.coins<R.repairCost(M,v))+'</div>'+bar(v.wear,v.wear>75?'danger':'');
     }else{
       html+='<p class="ind-muted">'+s.info+'</p>';
-      if(v.type==='press')html+='<div class="ind-line"><span>圧縮工程</span>'+pill(v.work?'稼働中':'投入待ち')+'</div>'+bar(v.work?Math.max(0,100-v.work*100):0);
+      if(v.type==='press')html+='<div class="ind-line"><span>圧縮工程</span>'+pill(v.work?'稼働中':'投入待ち')+'</div>'+bar(v.pressCycle?Math.min(100,v.pressCycle.time/PRESS_CYCLE*100):0);
       if(v.type==='feeder')html+='<div class="ind-row">'+button('排出口の向きを回転','rotate',k(v))+pill(['東','南','西','北'][v.dir]+'向き')+'</div>';
       if(v.type==='drone')html+='<div class="ind-line"><span>回収状態</span>'+pill(flights.has(v)?'缶を搬送中':'空き缶を探索')+'</div>';
     }
@@ -152,7 +152,7 @@ function industryStart(){
       const first=owned[0];
       return '<article class="ind-card"><div class="ind-card-head"><i class="ind-machine-icon" style="--machine:'+t.color+'">▣</i><div><h4>'+t.name+'</h4><small>'+ (first?'次に配置：Lv.'+first.level+' ・ 摩耗 '+Math.round(first.wear)+'%':'購入 '+t.cost+' C')+'</small></div>'+pill('×'+n,n?'good':'muted')+'</div><div class="ind-row">'+button('1台購入','buyMachine',id,M.rep<t.rep||state.coins<t.cost||M.spares.length>=120)+button('配置する','build',id,!n||M.machines.length>=60,'primary')+button(first?'返金 '+R.machineRefund(first)+' C':'返金','sellSpare',id,!n)+'</div></article>';
     }).join('');
-    return block('手持ちバー','缶はスロットに収納。ベルト・設備・加工品は種類ごとにまとまる。','<div class="ind-metrics">'+metric('手持ちの空き缶',held+'/'+state.slots.length)+metric('未設置ベルト',Object.keys(beltRules.types).reduce((s,id)=>s+beltRules.stockCount(state,id),0)+' 個')+metric('未設置設備',M.spares.length+' 台')+'</div>')+
+    return block('持ち物バー','缶・ベルト・設備・加工品を種類ごとにまとめて表示。','<div class="ind-metrics">'+metric('手持ちの空き缶',held+'/'+state.slots.length)+metric('未設置ベルト',Object.keys(beltRules.types).reduce((s,id)=>s+beltRules.stockCount(state,id),0)+' 個')+metric('未設置設備',M.spares.length+' 台')+'</div>')+
       block('建設用ベルト','購入したベルトは持ち物に追加。設置時に1個消費する。撤去時は返金か回収を選択。','<div class="ind-cards">'+belts+'</div>')+
       block('設備・予備機','回収した設備のレベル・摩耗を維持。所持分は無料で再配置できる。','<div class="ind-cards">'+spares+'</div>')+
       block('材料・完成品の在庫','加工や契約に使える倉庫の個数。販売は倉庫・市場から。','<div class="ind-cards">'+parts+'</div>');
@@ -391,12 +391,6 @@ function industryStart(){
   };
   const originalKeys=window.onkeydown;
   window.onkeydown=function(e){if(dialog.open)return;originalKeys?.(e);};
-  const originalDeck=deckAt;
-  deckAt=function(s,x,z){
-    const c=cellAt(x,z),v=industryMachineAt(s,...c);
-    if(v&&v.type==='press'&&Math.abs(x-v.x)<.47&&Math.abs(z-v.z)<.47)return {h:DECK,dir:[0,0,0],cx:v.x,cz:v.z};
-    return originalDeck(s,x,z);
-  };
   function getPressTarget(b){
     const candidates=[];
     if(!state.press)candidates.push({x:PRESS[0],z:PRESS[1]});
@@ -407,15 +401,8 @@ function industryStart(){
   function physicalStations(dt,held){
     for(const v of M.machines){
       if(!supply.supplied.has(v))continue;
-      if(v.type==='press'){
-        if(v.work>0){
-          v.work=Math.max(0,v.work-dt*R.rate(M,v));
-          if(v.work<=0){state.plates++;factoryEvent('plate');}
-        }else{
-          const b=state.cans.find(c=>c!==held&&![...flights.values()].some(f=>f.can===c)&&Math.abs(c.p[0]-v.x)<.41&&Math.abs(c.p[2]-v.z)<.41&&c.p[1]>=DECK-.02&&c.p[1]<DECK+.32);
-          if(b){state.cans.splice(state.cans.indexOf(b),1);v.work=1.1;factoryEvent('press');}
-        }
-      }else if(v.type==='feeder'){
+      if(v.type==='press')continue;
+      if(v.type==='feeder'){
         v.feed=Math.min(8,v.feed+dt*R.rate(M,v));
         const d=DIRECTIONS[v.dir],x=v.x+d[0]*.70,z=v.z+d[2]*.70;
         if(Math.abs(x)>5.28||Math.abs(z)>3.25||v.feed<2.1||state.cans.length>=MAX_CANS+12||state.cans.some(b=>Math.hypot(b.p[0]-x,b.p[2]-z)<.5))continue;
@@ -441,10 +428,22 @@ function industryStart(){
       if(t>=1){f.can.v[1]=-.1;flights.delete(v);dirty=true;}
     }
   }
+  function stepPresses(s,dt,held,onEvent){
+    const excluded=new Set([...flights.values()].map(f=>f.can));
+    for(const v of M.machines){
+      if(v.type!=='press'||!supply.supplied.has(v))continue;
+      const before=v.pressCycle;
+      v.pressCycle=advancePress(s,before,dt*R.rate(M,v),v.x,v.z,onEvent);
+      if(!v.pressCycle)v.pressCycle=takePressCan(s,v.x,v.z,held,onEvent,excluded);
+      v.work=v.pressCycle?Math.max(.001,PRESS_CYCLE-v.pressCycle.time):0;
+      if(before||v.pressCycle)dirty=true;
+    }
+  }
   const baseStep=stepFactory;
   stepFactory=function(s,dt,held,onEvent){
     baseStep(s,dt,held,onEvent);
     moveFlights(dt,held);
+    stepPresses(s,dt,held,onEvent);
     tickCarry+=dt;
     if(tickCarry>=.1){
       const delta=tickCarry;tickCarry=0;
@@ -455,16 +454,16 @@ function industryStart(){
   };
   function machineMesh(m,v){
     const x=v.x,z=v.z,c=T[v.type].color;
+    if(v.type==='press'){
+      pressFrame(m,x,z);
+      if(state.orders.counts[0])for(const side of [-1,1])m.beam([x-.55,.49,z+side*.47],[x-.24,.49,z+side*.34],.06,.08,paint.gold);
+      return;
+    }
     const B=(dx,y,dz,sz,col)=>m.box([x+dx,y,z+dz],sz,col);
     B(0,.11,0,[.92,.22,.91],paint.dark);
     B(0,.25,0,[.84,.08,.82],c);
     for(const a of [-.34,.34])for(const b of [-.34,.34])B(a,.05,b,[.12,.08,.12],paint.steel);
-    if(v.type==='press'){
-      B(0,.37,0,[.94,.11,.9],paint.metal);B(0,.428,0,[.72,.025,.73],paint.steel);
-      for(const a of [-.37,.37])B(a,.98,-.31,[.14,1.12,.15],c);
-      B(0,1.48,-.12,[.96,.25,.72],c);stripePanel(m,x,1.48,z+.26,.78);
-      m.tube([x,1.59,z-.1],[x,1.80,z-.1],.15,paint.steel,12);
-    }else if(v.type==='generator'){
+    if(v.type==='generator'){
       for(const a of [-.21,.21])m.tube([x+a,.36,z-.27],[x+a,.36,z+.27],.19,c,12);
       B(0,.69,0,[.72,.22,.74],paint.steel);B(0,.81,0,[.67,.05,.68],c);
       for(let a=-3;a<=3;a++)B(a*.09,.76,.38,[.042,.14,.035],paint.dark);
@@ -514,13 +513,9 @@ function industryStart(){
     for(const v of M.machines){
       const x=v.x,z=v.z,supplied=supply.supplied.has(v),busy=!!v.job||v.work>0;
       const c=!v.enabled?'#929c95':!supplied?'#e06150':busy?'#79e5a3':'#d6b56c';
+      if(v.type==='press'){pressMotion(m,x,z,v.pressCycle);continue;}
       m.box([x+.34,.44,z+.42],[.065,.065,.052],c);
-      if(v.type==='press'){
-        const stroke=v.work>0?Math.sin(Math.PI*(1-Math.min(1,v.work/1.1))):0,y=1.08-stroke*.51;
-        m.tube([x,y+.04,z],[x,1.40,z],.10,paint.metal,10);
-        m.box([x,y,z],[.59,.11,.55],paint.dark);m.box([x,y-.06,z],[.61,.033,.57],paint.metal);
-        if(v.work>0)m.box([x,DECK+.055,z],[.32,.09,.29],paint.metal);
-      }else if(v.type==='drone'){
+      if(v.type==='drone'){
         const f=flights.get(v),p=f?[f.can.p[0],f.can.p[1]+.34,f.can.p[2]]:[x,.51,z];
         droneMesh(m,p,T[v.type].color,time);
       }else if(v.job){
@@ -551,9 +546,9 @@ function industryStart(){
         node=document.createElement('button');node.type='button';node.className='ind-label';node.dataset.id=id;
         node.onclick=()=>open('stations',id);labels.append(node);
       }
-      const [status,c]=machineInfo(v),height=v.type==='press'?1.94:v.type==='feeder'?1.29:v.type==='drone'?.65:1.34;
+      const [status,c]=machineInfo(v),height=v.type==='press'?1.99:v.type==='feeder'?1.29:v.type==='drone'?.65:1.34;
       const pos=camera.screen([v.x,height,v.z]);
-      node.textContent=T[v.type].name+' · '+status;
+      node.textContent=v.type==='press'?T[v.type].name:T[v.type].name+' · '+status;
       node.dataset.status=c;
       node.style.transform='translate('+Math.round(pos[0])+'px,'+Math.round(pos[1]-8)+'px) translate(-50%,-100%)';
       node.style.visibility=pos[0]<0||pos[0]>cv.clientWidth||pos[1]<0||pos[1]>cv.clientHeight?'hidden':'visible';
@@ -561,7 +556,8 @@ function industryStart(){
   }
   let chipSignature='', guideSignature='', guideHandler=null;
   function updateChips(){
-    const entries=[{kind:'item',id:'plate',name:I.plate.name,mark:I.plate.icon,n:qty('plate'),color:I.plate.color}];
+    const held=state.slots.filter(Boolean).length;
+    const entries=[{kind:'can',id:'can',name:'空き缶',mark:'▥',n:held,color:'#efb575',selected:ui.mode==='hand'&&held>0},{kind:'item',id:'plate',name:I.plate.name,mark:I.plate.icon,n:qty('plate'),color:I.plate.color}];
     for(const [id,t] of Object.entries(beltRules.types)){
       const n=beltRules.stockCount(state,id);
       if(n)entries.push({kind:'belt',id,name:t.name+'ベルト',mark:t.mark,n,color:'#8ec5b8'});
@@ -573,19 +569,21 @@ function industryStart(){
     for(const [id,t] of Object.entries(I)){
       if(id!=='plate'&&qty(id))entries.push({kind:'item',id,name:t.name,mark:t.icon,n:qty(id),color:t.color});
     }
-    const held=state.slots.filter(Boolean).length;
-    el('#heldCount').textContent='手持ち缶 '+held+'/'+state.slots.length;
+    el('#heldCount').textContent='缶 '+held+'/'+state.slots.length;
     const sig=JSON.stringify(entries);
     if(sig===chipSignature)return;
     chipSignature=sig;
     const panel=el('#stockChips'),scroll=panel.scrollLeft;
-    panel.innerHTML=entries.map(a=>'<button type="button" class="stockChip" data-kind="'+a.kind+'" data-id="'+a.id+'" style="--chip:'+a.color+'" title="'+a.name+' '+a.n+' 個"><i>'+a.mark+'</i><small>'+a.name+'</small><b>×'+fmt(a.n)+'</b></button>').join('');
+    panel.innerHTML=entries.map(a=>'<button type="button" class="stockChip" data-kind="'+a.kind+'" data-id="'+a.id+'" style="--chip:'+a.color+'" aria-pressed="'+!!a.selected+'" title="'+a.name+' '+a.n+' 個"><i>'+a.mark+'</i><small>'+a.name+'</small><b>×'+fmt(a.n)+'</b></button>').join('');
     panel.scrollLeft=scroll;
   }
   industryRefreshInventory=updateChips;
   el('#stockChips').onclick=e=>{
     const b=e.target.closest('.stockChip');if(!b)return;
-    if(b.dataset.kind==='belt')selectBelt(b.dataset.id);
+    if(b.dataset.kind==='can'){
+      if(!state.slots.some(Boolean)){notice('空き缶をタップして拾おう！');return;}
+      chooseSlot(state.slots.findIndex(Boolean));notice('床やプレス台をタップして缶を1個置く');
+    }else if(b.dataset.kind==='belt')selectBelt(b.dataset.id);
     else if(b.dataset.kind==='machine')beginBuild(b.dataset.id);
     else open('inventory');
   };
@@ -594,11 +592,11 @@ function industryStart(){
     if(dialog.open)dialog.close();
     mode('hand');notice('好きなプレス台に缶を入れると、アルミ板とコインが手に入る。');
   }
-  const goal=(title,detail,label,run)=>({title,detail,label,run});
+  const goal=(title,detail,label,run,progress=null)=>({title,detail,label,run,progress});
   const orderGoal=(title='契約を受注しよう！',detail='取引先からの注文を選ぼう。製品を納品すると評判が上がる。')=>goal(title,detail,'契約を開く',()=>open('orders'));
   function plateGoal(n=1){
     const count=Math.max(1,n);
-    return goal('アルミ板をあと '+count+' 枚作ろう！','缶をプレス台に入れると1枚につき5 C。ベルトを使って自動化してもOK。','工場で作業',handPress);
+    return goal('アルミ板をあと'+count+'枚作ろう！','空き缶を'+count+'個、プレス台に乗せる。板1枚につき5コイン。','つかむモードへ',handPress);
   }
   function earnGoal(cost,forName='設備'){
     const shortage=Math.max(0,cost-state.coins);
@@ -611,8 +609,8 @@ function industryStart(){
     if(!held&&M.rep<t.rep)return orderGoal('評判を '+t.rep+' まで上げよう！',t.name+' の解放には、あと '+(t.rep-M.rep)+' の評判が必要。');
     if(!held&&state.coins<t.cost)return earnGoal(t.cost,t.name);
     if(owned()>=60)return goal('使っていない設備を回収しよう！','設置上限に達している。設備を回収するか返金すれば、新しい設備を置ける。','稼働管理',()=>open('stations'));
-    if(held)return goal(t.name+' を1台設置しよう！','持ち物に '+held+' 台あるよ。好きな空きマスに無料で設置できる。','持ち物を開く',()=>open('inventory'));
-    return goal(t.name+' を1台買おう！','価格 '+t.cost+' C。'+(t.info||'新しい部品を生産できるようになる。')+' 設置場所は自由。','設備購入を開く',()=>open('build'));
+    if(held)return goal(t.name+'を1台設置しよう！','持ち物に'+held+'台ある。好きな空きマスに無料で置ける。','設置モードへ',()=>beginBuild(id));
+    return goal(t.name+'を1台買おう！','必要：'+t.cost+' C ／ 所持：'+state.coins+' C。好きな場所に置いたときに支払う。','購入・設置へ',()=>beginBuild(id),[state.coins,t.cost,'購入資金']);
   }
   function produceGoal(id,n,seen=new Set()){
     if(id==='plate')return plateGoal(Math.max(1,n-qty(id)));
@@ -644,7 +642,7 @@ function industryStart(){
       if(qty(input)<count)return produceGoal(input,count,seen);
     }
     const per=r.output[id],batches=Math.ceil(missing/per);
-    return goal(I[id].name+' をあと '+missing+' 個作ろう！',T[v.type].name+' で '+names(r.input)+' を投入。1回で '+per+' 個、あと '+batches+' 回の加工が目安。','加工画面へ',()=>open('stations',k(v)));
+    return goal(I[id].name+'をあと'+missing+'個作ろう！',T[v.type].name+'で「材料セット・始動」を押す。1回で'+per+'個、目安'+batches+'回。',T[v.type].name+'を開く',()=>open('stations',k(v)),[qty(id),n,'必要な部品']);
   }
   let goalFilter='all';
   function researchGoal(id){
@@ -677,7 +675,7 @@ function industryStart(){
     const machineCount=id=>M.machines.filter(v=>v.type===id).length+R.spareCount(M,id);
     const beltCount=id=>[...state.belts.keys()].filter(k=>beltRules.info(state,k).type===id).length+beltRules.stockCount(state,id);
     for(const n of [1,5,20,100,500])G(B,'plate-'+n,'アルミ板を '+n+' 枚作ろう！',state.plates,n,'缶をプレス台に投入。1枚で5 C。',handPress);
-    for(const n of [2,4,6])G(B,'slots-'+n,'手持ち枠を '+n+' 枠に増やそう！',state.slots.length,n,'手持ちバーの＋ボタンから枠を購入。',()=>{if(dialog.open)dialog.close();mode('hand');notice('手持ちバーの「＋」で枠を増やそう！');});
+    for(const n of [2,4,6])G(B,'slots-'+n,'空き缶の収納上限を '+n+' 個に増やそう！',state.slots.length,n,'持ち物バーの＋から収納上限を増やす。',()=>{if(dialog.open)dialog.close();mode('hand');notice('持ち物バーの「＋」で缶の収納上限を増やそう！');});
     for(let j=0;j<recipes.length;j++)G(B,'old-order-'+j,recipes[j].name+' を1個納品しよう！',state.orders.counts[j]||0,1,'手加工台で切断・曲げ・リベット加工。報酬 '+recipes[j].reward+' C。',()=>{if(dialog.open)dialog.close();openBench();});
     for(const n of [5,10,20])G(L,'belt-straight-'+n,'直線ベルトを '+n+' 個そろえよう！',beltCount('straight'),n,'1個2 C。持ち物と設置済みの合計。自由にレイアウト。',()=>beltGoal('straight',n).run());
     for(const id of Object.keys(beltRules.types).filter(id=>id!=='straight')){
@@ -732,14 +730,17 @@ function industryStart(){
   }
   function nextGoal(){
     const ready=M.active.find(c=>qty(c.item)>=c.qty);
-    if(ready)return orderGoal(I[ready.item].name+' を '+ready.qty+' 個納品しよう！','契約品がそろった。報酬 '+ready.reward+' C と評判を獲得。');
+    if(ready)return goal(I[ready.item].name+'を'+ready.qty+'個納品しよう！','必要な材料は全部そろった。「契約品を納品」を押せば'+ready.reward+' C以上と評判を獲得。','納品画面へ',()=>open('orders'),[ready.qty,ready.qty,'契約の準備']);
     if(M.active.length){
-      const c=M.active[0];return produceGoal(c.item,c.qty);
+      const c=M.active[0],g=produceGoal(c.item,c.qty);
+      if(!g.progress)g.progress=[qty(c.item),c.qty,I[c.item].name+'の納品準備'];
+      return g;
     }
     if(M.rep<2){
-      if(!state.plates)return plateGoal(1);
-      if(state.plates<3&&!M.active.length)return plateGoal(3-state.plates);
-      return orderGoal('アルミ板の契約を受注しよう！','「契約」でアルミ板の注文を選び、納品すると設備が解放される。');
+      if(!state.plates)return goal('アルミ板を1枚作ろう！','空き缶をプレス台へドラッグして離す。1枚作ると5 C。','つかむモードへ',handPress,[0,1,'生産数']);
+      if(state.plates<3&&!M.active.length)return goal('アルミ板をあと'+(3-state.plates)+'枚作ろう！','空き缶をプレス台へ運ぶ。合計3枚になったら最初の契約へ進もう。','つかむモードへ',handPress,[state.plates,3,'生産数']);
+      const c=M.offers.find(c=>c.item==='plate');
+      return c?goal('アルミ板'+c.qty+'枚の契約を受注しよう！','報酬'+c.reward+' C。契約画面でアルミ板の注文を選んで「受注する」を押す。','契約画面へ',()=>open('orders'),[qty('plate'),c.qty,'準備したアルミ板']):orderGoal('アルミ板の契約を受注しよう！','契約画面からアルミ板の注文を選ぶ。');
     }
     const finished=M.machines.find(v=>!v.auto&&Object.entries(v.buffer||{}).some(([id,n])=>n&&qty(id)+n<=R.capacity(M,id)));
     if(finished){const [id,n]=Object.entries(finished.buffer).find(([,n])=>n);return goal(I[id].name+' を '+n+' 個回収しよう！','完成品が'+T[finished.type].name+'に残っている。','回収画面へ',()=>open('stations',k(finished)));}
@@ -760,16 +761,15 @@ function industryStart(){
     return orderGoal('次の契約を受注しよう！','高い評判で新設備を解放。目標一覧から好きな課題にも挑戦できる。');
   }
   function updateGuide(){
-    const g=nextGoal(),sig=g.title+'|'+g.detail+'|'+g.label;
-    guideHandler=g.run;
+    const g=nextGoal(),context=M.active.length?'受注中の契約を進めよう':M.rep<2?'ステップ1：最初の売上を作る':M.rep<7?'ステップ2：部品工場を作る':M.rep<12?'ステップ3：自動化・高度な加工':M.rep<20?'ステップ4：大型製品の生産':'ステップ5：先端工場を目指す';
+    const sig=JSON.stringify([context,g.title,g.detail,g.label,g.progress]);guideHandler=g.run;
     if(sig===guideSignature)return;
-    guideSignature=sig;el('#nextTitle').textContent=g.title;el('#nextDetail').textContent=g.detail;el('#guideAction').textContent=g.label;
+    guideSignature=sig;el('#nextContext').textContent=context;el('#nextTitle').textContent=g.title;el('#nextDetail').textContent=g.detail;el('#guideAction').textContent=g.label;
+    const p=g.progress,wrap=el('#nextProgress');wrap.hidden=!p;
+    if(p){el('#nextProgressFill').style.width=Math.min(100,Math.max(0,p[0]/Math.max(1,p[1])*100))+'%';el('#nextProgressText').textContent=p[2]+' '+fmt(Math.min(p[0],p[1]))+' / '+fmt(p[1]);}
   }
   el('#guideAction').onclick=()=>guideHandler?.();
   el('#guideList').onclick=()=>{goalFilter='all';open('goals');};
-  el('#guideToggle').onclick=()=>{
-    const content=el('#guideContent'),b=el('#guideToggle');content.hidden=!content.hidden;b.textContent=content.hidden?'＋':'−';b.setAttribute('aria-expanded',String(!content.hidden));
-  };
   function panelLoop(now){
     updateLabels(now);
     if(now-lastPanel>700){

@@ -182,12 +182,12 @@ function updateScore() {
   $('#count').textContent = state.plates;
   $('#goal').textContent = book.job ? recipes[book.job.product].name + ' · ' + stageNames[book.job.stage] : '注文を選んで部品をつくる';
   $('#progress').textContent = '納品 ' + total + ' 件';
-  $('#openBench').textContent = book.job ? '加工を続ける' : '加工台を開く';
+  $('#openBench').textContent = book.job ? '手加工を続ける' : '手加工台';
   $('#stockCount').textContent = book.stock + ' 枚';
   $('#shippedCount').textContent = total + ' 件';
   updateHint();
 }
-function factoryEvent(kind) {
+function factoryEvent(kind,x=PRESS[0],z=PRESS[1]) {
   dirty = true;
   if (kind === 'plate') {
     state.orders.stock++;
@@ -199,7 +199,7 @@ function factoryEvent(kind) {
     ping(510, .13, .024, 'square', 170);
     for (let i = 0; i<10; i++)
       ui.particles.push( {
-        p: [1, .59, -1],
+        p: [x, .59, z],
         v: [(Math.random()-.5)*2, .65+Math.random()*1.1, (Math.random()-.5)*2],
         age: 0,
         life: .28+Math.random()*.15,
@@ -211,14 +211,14 @@ function factoryEvent(kind) {
     ping(200, .065, .009)
 }
 function updateHint() {
-  const hasItem = state.slots[ui.selected];
+  const hasItem = state.slots.some(Boolean);
   $('#hint').textContent = ui.mode === 'build' ? beltRules.types[ui.beltType].name+' '+beltRules.types[ui.beltType].cost+' C · 床をタップ': ui.mode === 'erase' ? (ui.erasePolicy==='recover'?'回収：設備を持ち物に戻す':'撤去：購入額を返金する'): hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
 }
 function refreshWallet() {
   const price = prices[state.slots.length-1], btn = $('#expand');
   $('#coins').textContent = state.coins;
   const held=$('#heldCount');
-  if(held)held.textContent='手持ち缶 '+state.slots.filter(Boolean).length+'/'+state.slots.length;
+  if(held)held.textContent='缶 '+state.slots.filter(Boolean).length+'/'+state.slots.length;
   if(typeof refreshInventoryBar==='function')refreshInventoryBar();
   const n=beltRules.stockCount(state,ui.beltType);
   $('#beltPrice').textContent=n?'所持 '+n+' ・設置無料':beltRules.types[ui.beltType].cost+' C';
@@ -226,32 +226,16 @@ function refreshWallet() {
   if (price !== undefined) {
     $('#cost').textContent = price;
     btn.classList.toggle('affordable', state.coins >= price);
-    btn.title = state.slots.length+1+'枠目を'+price+'コインで開放';
+    btn.title = '空き缶の収納上限を'+(state.slots.length+1)+'個に増やす（'+price+' C）';
     btn.setAttribute('aria-label', btn.title)
   }
 }
-function refreshSlots() {
-  const row = $('#slots');
-  row.replaceChildren();
-  state.slots.forEach((item, index) => {
-    const b = document.createElement('button');
-    b.className = 'slot'+(ui.selected === index ? ' current': '');
-    b.setAttribute('aria-pressed', String(ui.selected === index));
-    b.setAttribute('aria-label', '手持ち'+(index+1)+' '+(item ? '空き缶': '空き枠'));
-    b.title = b.getAttribute('aria-label');
-    const n = document.createElement('small');
-    n.textContent = index+1;
-    b.append(n);
-    const graphic = document.createElement('span');
-    graphic.className = item ? 'item': 'empty';
-    if (item)
-      graphic.style.setProperty('--can', skins[item.skin]);
-    b.append(graphic);
-    b.onclick = () => chooseSlot(index);
-    row.append(b)
-  });
-  refreshWallet();
-  updateHint()
+function refreshSlots(){
+  if(!state.slots[ui.selected]){
+    const index=state.slots.findIndex(Boolean);
+    if(index>=0)ui.selected=index;
+  }
+  refreshWallet();updateHint();
 }
 function chooseSlot(index) {
   if (index<0 || index >= state.slots.length)
@@ -264,7 +248,7 @@ function chooseSlot(index) {
 function collect(can) {
   let index = state.slots[ui.selected] ? state.slots.indexOf(null): ui.selected;
   if (index<0) {
-    notice('手持ちがいっぱい。床をタップして1個置こう');
+    notice('空き缶がいっぱい。床をタップして1個置こう');
     return
   }
   const at = state.cans.indexOf(can);
@@ -279,6 +263,7 @@ function collect(can) {
   save()
 }
 function placeStored(x, y) {
+  if(!state.slots[ui.selected])ui.selected=Math.max(0,state.slots.findIndex(Boolean));
   const item = state.slots[ui.selected];
   if (!item)
     return;
@@ -309,7 +294,7 @@ $('#expand').onclick = () => {
   state.slots.push(null);
   chooseSlot(state.slots.length-1);
   ping(870, .18, .03, 'sine', 1250);
-  notice('手持ちが'+state.slots.length+'枠になった');
+  notice('空き缶を'+state.slots.length+'個まで持てるようになった！');
   save()
 };
 function setSound() {
