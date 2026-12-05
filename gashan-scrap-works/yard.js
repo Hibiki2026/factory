@@ -202,9 +202,17 @@ function staticYard(s) {
   structure(m);
   feeder(m);
   pressFrame(m);
+  if (s.orders.counts[0]) {
+    for (const side of [-1,1]) m.beam([.45,.49,-1+side*.47],[.76,.49,-1+side*.34],.06,.08,paint.gold);
+  }
+  if (s.orders.counts[2]) m.box([-4.23,1.25,-1.42],[.43,.24,.31], paint.orange);
   for (const [k, d] of s.belts) {
     const [x, z] = k.split(',').map(Number);
-    beltMesh(m, x, z, d)
+    beltMesh(m, x, z, d);
+    if (s.orders.counts[1]) {
+      const [dx,,dz] = DIRECTIONS[d];
+      for (const k of [-.43,.43]) m.beam([x-dx*.30-dz*k,.48,z-dz*.30+dx*k],[x+dx*.30-dz*k,.48,z+dz*.30+dx*k],.035,.035,paint.gold);
+    }
   }
   return m
 }
@@ -276,8 +284,8 @@ function liveYard(s, ui, time) {
     let exit = clamp((t-.58)/.46, 0, 1);
     m.box([1+exit*.86, DECK+.055-exit*.17, -1], [.40, .06, .31], paint.metal)
   }
-  if (s.plates) {
-    const n = Math.min(8, s.plates);
+  if (s.orders.stock) {
+    const n = Math.min(8, s.orders.stock);
     for (let i = 0; i<n; i++) {
       const z = -1.12+(i%2)*.35;
       m.box([1.91, .05+Math.floor(i/2)*.064, z], [.43, .062, .31], i%3 === 0 ? '#cdd4bf': paint.metal)

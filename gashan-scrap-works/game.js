@@ -56,6 +56,7 @@ function restore() {
         state.belts.set(cellKey(x, z), dir)
     }
     state.plates = Number.isSafeInteger(d.plates) && d.plates >= 0 ? d.plates: 0;
+    state.orders = initOrders(d.orders, state.plates);
     soundOn = d.sound !== false;
     state.coins = Number.isSafeInteger(d.coins) && d.coins >= 0 ? d.coins: state.plates*coinReward;
     if (Array.isArray(d.slots) && d.slots.length) {
@@ -96,6 +97,7 @@ function save() {
       })),
       press: state.press,
       plates: state.plates,
+      orders: state.orders,
       view: [camera.x, 0, camera.z],
       coins: state.coins,
       slots: state.slots,
@@ -155,16 +157,21 @@ document.addEventListener('pointerdown', () => {
     })
 }, {passive: true});
 function updateScore() {
-  const n = state.plates, targets = [3, 10, 25, 50, 100], target = targets.find(t => t>n) || ((Math.floor(n/100)+1)*100);
-  $('#count').textContent = n;
-  $('#goal').textContent = 'アルミ板を'+target+'枚つくる';
-  $('#progress').textContent = n+' / '+target;
-  $('#bar').style.width = clamp(n/target*100, 0, 100)+'%';
-  updateHint()
+  const book = state.orders;
+  const total = book.counts.reduce((a,b) => a+b, 0);
+  $('#count').textContent = state.plates;
+  $('#goal').textContent = book.job ? recipes[book.job.product].name + ' · ' + stageNames[book.job.stage] : '注文を選んで部品をつくる';
+  $('#progress').textContent = '納品 ' + total + ' 件';
+  $('#openBench').textContent = book.job ? '加工を続ける' : '加工台を開く';
+  $('#stockCount').textContent = book.stock + ' 枚';
+  $('#shippedCount').textContent = total + ' 件';
+  updateHint();
 }
 function factoryEvent(kind) {
   dirty = true;
   if (kind === 'plate') {
+    state.orders.stock++;
+    if (typeof changeStockButton === "function") changeStockButton();
     state.coins += coinReward;
     updateScore();
     refreshWallet();
@@ -185,7 +192,7 @@ function factoryEvent(kind) {
 }
 function updateHint() {
   const hasItem = state.slots[ui.selected];
-  $('#hint').textContent = ui.mode === 'build' ? '床をタップしてベルトを設置': ui.mode === 'erase' ? '撤去するベルトをタップ': hasItem ? '床かプレス台をタップして落とす': state.plates<3 ? '缶をタップで拾う・ドラッグで運ぶ': 'ベルトをつないで自動化しよう'
+  $('#hint').textContent = ui.mode === 'build' ? '床をタップしてベルトを設置': ui.mode === 'erase' ? '撤去するベルトをタップ': hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
 }
 function refreshWallet() {
   const price = prices[state.slots.length-1], btn = $('#expand');
@@ -325,6 +332,7 @@ function mode(name) {
   ui.hover = null;
   ui.hoverCan = null;
   $('#buildopts').hidden = name !== 'build';
+  $('#rackButton').hidden = name !== 'hand';
   for (const b of document.querySelectorAll('[data-mode]')) {
     const on = b.dataset.mode === name;
     b.classList.toggle('sel', on);
@@ -583,6 +591,7 @@ stick.onpointerup = stick.onpointercancel = stick.onlostpointercapture = e => {
 };
 const moveCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
 window.onkeydown = e => {
+  if ($('#bench').open) return;
   if (e.metaKey || e.ctrlKey || e.altKey)
     return;
   if (e.code === 'Escape') {
@@ -640,6 +649,7 @@ function updateTag(id, p) {
   const tag = $(id), v = camera.screen(p);
   tag.style.transform = 'translate('+Math.round(v[0])+'px,'+Math.round(v[1]-10)+'px) translate(-50%,-100%)'
 }
+let nextYardPaint = 0;
 function animate(now) {
   const dt = prev ? clamp((now-prev)/1000, 0, .075): 0;
   prev = now;
@@ -664,9 +674,13 @@ function animate(now) {
     if (dirty && now-lastSave>4000 && !ui.held)
       save()
   }
-  renderer.draw(liveYard(state, ui, simTime));
+  if (!$('#bench').open || now >= nextYardPaint) {
+    renderer.draw(liveYard(state, ui, simTime));
+    nextYardPaint = now + 125;
+  }
   updateTag('#tagSource', [-4.10, 1.49, -1]);
   updateTag('#tagPress', [1, 1.99, -1.12]);
+  updateTag('#rackButton', [2.13, .36, -.62]);
   frame = requestAnimationFrame(animate)
 }
 renderer.setFixed(staticYard(state));

@@ -3,12 +3,27 @@
 <body><main id="game"><canvas id="world" aria-label="操作できる3Dリサイクル工場"></canvas><div id="vignette"></div>
 <header><div class="brand"><div class="brandmark"><svg viewBox="0 0 44 44" fill="none"><path d="M8 11h28v6H8zM12 18h20v5l-4 4H16l-4-4zM9 32h26v4H9z" fill="currentColor"/><path d="M19 27h6v3h-6z" fill="currentColor"/></svg></div><div><h1>ガシャン<span>！</span></h1><p>リサイクル工場</p></div></div>
 <div class="toptools"><div class="counter wallet" title="所持コイン" aria-label="所持コイン"><i data-icon="coin"></i><b id="coins">0</b></div><div class="counter" title="生産したアルミ板"><i data-icon="ingot"></i><b id="count">0</b><span>枚</span></div><button id="sound" class="square" aria-label="音を切り替える" title="効果音"><i data-icon="sound"></i></button><button id="help" class="square" aria-label="遊び方" title="遊び方"><i data-icon="help"></i></button></div></header>
-<section class="task"><div class="taskline"><i data-icon="clipboard"></i><span>作業メモ</span><b id="progress">0 / 3</b></div><strong id="goal">アルミ板を3枚つくる</strong><div class="track"><div id="bar"></div></div><p id="hint">空き缶をプレス台に落とそう</p></section>
+<section class="task"><div class="taskline"><i data-icon="clipboard"></i><span>加工注文</span><b id="progress">納品 0 件</b></div><strong id="goal">今日の部品をつくる</strong><button id="openBench">加工台を開く</button><p id="hint">板の在庫 0 枚</p></section>
 <div id="tags" aria-hidden="true"><span id="tagSource">供給機</span><span id="tagPress">プレス台</span></div>
+<button id="rackButton" title="材料を取って加工台を開く" aria-label="板置き場から加工台を開く">板置き場</button>
 <div id="notice" role="status" aria-live="polite"></div>
 <div id="stick" aria-label="カメラ移動スティック"><div class="stickGuides"><span>▴</span><span>▸</span><span>▾</span><span>◂</span></div><div id="knob"></div></div>
 <div class="bottom"><div id="inventory" aria-label="手持ちバー"><div id="slots" role="group" aria-label="手持ちスロット"></div><button id="expand" aria-label="手持ち枠を増やす"><b>＋</b><i data-icon="coin"></i><span id="cost">15</span></button></div><div id="buildopts" hidden><button id="rotate"><i data-icon="rotate"></i>回転 <kbd>R</kbd></button><span id="direction"></span></div><nav aria-label="作業モード"><button data-mode="hand" class="sel"><i data-icon="hand"></i><span>つかむ</span><kbd>H</kbd></button><button data-mode="build"><i data-icon="belt"></i><span>ベルト設置</span><kbd>B</kbd></button><button data-mode="erase"><i data-icon="remove"></i><span>撤去</span><kbd>X</kbd></button></nav></div>
 <div class="viewtools"><button id="zoomIn" class="square" aria-label="拡大">＋</button><button id="zoomOut" class="square" aria-label="縮小">−</button><button id="home" class="square" aria-label="最初の視点に戻す" title="最初の視点"><i data-icon="home"></i></button></div>
-<div class="sheetback" hidden><section role="dialog" aria-modal="true" aria-labelledby="helptitle" id="sheet"><button class="close square" aria-label="閉じる">×</button><div class="eyebrow">リサイクル工場</div><h2 id="helptitle">作業のしかた</h2><dl><dt>手持ちバー</dt><dd>缶をタップして空き枠に収納。枠を選んで床やプレス台をタップすると、その場所に落とせる。数字キー 1〜6 でも枠を選べる。</dd><dt>枠を増やす</dt><dd>アルミ板1枚につき5コイン。「＋」で表示価格を払うと、最大6枠まで広げられる。</dd><dt>掴んで落とす</dt><dd>缶からドラッグを始めると持ち上がる。運んで指を離すと、その場所に落ちる。</dd><dt>移動と視点</dt><dd>矢印・WASD または左端のスティックで、上空からカメラを移動。空いている場所をスワイプすると、工場を見渡す角度が変わる。</dd><dt>ラインをつくる</dt><dd>「ベルト設置」で床をタップ。回転ボタンか R で向きを選ぶ。設置済みのベルトをタップすると向きを上書きできる。「撤去」で取り外せる。</dd><dt>自動でプレス</dt><dd>供給機からプレス台までベルトをつなごう。ベルトの矢印が搬送方向。工場はこのブラウザに自動保存される。</dd></dl><button id="resume">工場に戻る</button></section></div>
+<div class="sheetback" hidden><section role="dialog" aria-modal="true" aria-labelledby="helptitle" id="sheet"><button class="close square" aria-label="閉じる">×</button><div class="eyebrow">リサイクル工場</div><h2 id="helptitle">作業のしかた</h2><dl><dt>部品をつくる</dt><dd>加工台で注文を選び、板を切断して曲げ、穴にリベットを打って納品する。板がなければ手押しプレスで1枚作れる。初納品した部品は工場にも取り付けられる。</dd><dt>手持ちバー</dt><dd>缶をタップして空き枠に収納。枠を選んで床やプレス台をタップすると、その場所に落とせる。数字キー 1〜6 でも枠を選べる。</dd><dt>枠を増やす</dt><dd>アルミ板1枚につき5コイン。「＋」で表示価格を払うと、最大6枠まで広げられる。</dd><dt>掴んで落とす</dt><dd>缶からドラッグを始めると持ち上がる。運んで指を離すと、その場所に落ちる。</dd><dt>移動と視点</dt><dd>矢印・WASD または左端のスティックで、上空からカメラを移動。空いている場所をスワイプすると、工場を見渡す角度が変わる。</dd><dt>ラインをつくる</dt><dd>「ベルト設置」で床をタップ。回転ボタンか R で向きを選ぶ。設置済みのベルトをタップすると向きを上書きできる。「撤去」で取り外せる。</dd><dt>自動でプレス</dt><dd>供給機からプレス台までベルトをつなごう。ベルトの矢印が搬送方向。工場はこのブラウザに自動保存される。</dd></dl><button id="resume">工場に戻る</button></section></div>
+<dialog id="bench" aria-labelledby="benchTitle">
+  <div class="benchHead"><div><small>リサイクル工場</small><h2 id="benchTitle">部品加工台</h2></div><button id="leaveBench" class="square" aria-label="工場に戻る">×</button></div>
+  <div class="benchStats"><span>板の在庫 <b id="stockCount">0 枚</b></span><span>納品 <b id="shippedCount">0 件</b></span></div>
+  <p id="benchMsg" role="status"></p>
+  <section id="orderList" aria-label="受けられる注文"></section>
+  <section id="workArea" hidden>
+    <div class="jobTitle"><h3 id="partName"></h3><span id="partPay"></span></div>
+    <ol id="steps" aria-label="加工の進み具合"></ol>
+    <p id="workHint"></p>
+    <svg id="workSurface" tabindex="0" viewBox="0 0 480 230" role="group" aria-label="加工工具"></svg>
+    <div class="workFoot"><span id="measure"></span><button id="jobAction" hidden></button></div>
+    <small id="toolKeys"></small>
+  </section>
+</dialog>
 <div id="error" hidden></div></main>
-<script src="renderer.js"></script><script src="raster.js"></script><script src="physics.js"></script><script src="yard.js"></script><script src="game.js"></script></body></html>
+<script src="renderer.js"></script><script src="raster.js"></script><script src="orders.js"></script><script src="physics.js"></script><script src="yard.js"></script><script src="game.js"></script><script src="bench.js"></script></body></html>

@@ -6,6 +6,7 @@ function emptyState() {
     belts: new Map([['-3,-1', 0], ['-2,-1', 0]]),
     cans: [],
     plates: 0,
+    orders: initOrders(null, 0),
     serial: 0,
     feed: 0,
     press: null,
@@ -127,6 +128,10 @@ function physicalCan(s, b, dt) {
   }
   if (belt) {
     const d = belt.dir, side = [-d[2], 0, d[0]], offset = dot(sub(b.p, [belt.cx, 0, belt.cz]), side), neighbor = deckAt(s, b.p[0]+side[0]*Math.sign(offset)*.29, b.p[2]+side[2]*Math.sign(offset)*.29);
+    if (s.orders.counts[1] && Math.abs(offset) > .22) {
+      const sideSpeed = dot(b.v,side);
+      b.v = sub(b.v, mul(side, (offset * 4.4 + sideSpeed * 2) * dt));
+    }
     if (Math.abs(offset)>.30 && Math.abs(offset)<.45 && !(neighbor && (neighbor.cx !== belt.cx || neighbor.cz !== belt.cz))) {
       const outward = dot(b.v, side)*Math.sign(offset);
       if (outward>0)
@@ -178,7 +183,7 @@ function stepFactory(s, dt, held, onEvent) {
     for (let j = i+1; j<free.length; j++)
       collideCans(free[i], free[j]);
   if (!s.press) {
-    const b = free.find(c => Math.abs(c.p[0]-PRESS[0])<.37 && Math.abs(c.p[2]-PRESS[1])<.38 && c.p[1]<DECK+.31 && c.p[1]>DECK-.02);
+    const b = free.find(c => Math.abs(c.p[0]-PRESS[0])<(s.orders.counts[0] ? .49 : .37) && Math.abs(c.p[2]-PRESS[1])<(s.orders.counts[0] ? .48 : .38) && c.p[1]<DECK+.31 && c.p[1]>DECK-.02);
     if (b) {
       s.press = {time: 0, skin: b.skin, paid: false};
       s.cans.splice(s.cans.indexOf(b), 1);
@@ -186,7 +191,7 @@ function stepFactory(s, dt, held, onEvent) {
     }
   }
   s.feed += dt;
-  if (s.feed >= 2.5 && s.cans.length<MAX_CANS && !s.cans.some(b => Math.hypot(b.p[0]+3.31, b.p[2]+1)<.51)) {
+  if (s.feed >= (s.orders.counts[2] ? 1.45 : 2.5) && s.cans.length<MAX_CANS && !s.cans.some(b => Math.hypot(b.p[0]+3.31, b.p[2]+1)<.51)) {
     s.feed = 0;
     const b = createCan(s, [-3.33, .96, -1+(Math.random()-.5)*.13], .4+Math.random()*.85);
     b.v = [.36, -.18, (Math.random()-.5)*.08];
