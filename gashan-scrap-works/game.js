@@ -1,0 +1,677 @@
+"use strict";
+const $ = s => document.querySelector(s), cv = $('#world'), storageKey = 'gashan.recycle.yard.v1';
+const paths = {
+  coin: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12 M12 9v6',
+  ingot: 'M3 15l4-8h10l4 8-3 3H5z M3 15h18 M8 8l-1 7',
+  sound: 'M3 9h4l5-4v14l-5-4H3z M15 8q4 4 0 8 M18 5q7 7 0 14',
+  mute: 'M3 9h4l5-4v14l-5-4H3z M16 9l5 6m0-6l-5 6',
+  help: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3 M12 17h.01',
+  clipboard: 'M8 5H5v16h14V5h-3 M8 3h8v5H8z M8 12h8m-8 4h6',
+  hand: 'M6 13V8a1.5 1.5 0 0 1 3 0v4-7a1.5 1.5 0 0 1 3 0v7-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7l1-2c1-2 4-1 3 1l-3 6q-1 3-5 3h-2q-3 0-5-3l-4-5q-1-3 1-3z',
+  belt: 'M5 10h14a4.5 4.5 0 0 1 0 9H5a4.5 4.5 0 0 1 0-9z M5 14.5h.01m5 0h.01m5 0h.01m4 0h.01 M8 5h7v5H8z M5 20v2m14-2v2',
+  remove: 'M4 7h16 M9 7V4h6v3 M6 7l1 14h10l1-14 M10 10v8m4-8v8',
+  rotate: 'M5 11a7 7 0 1 1 1 6 M5 5v6h6',
+  home: 'M3 12l9-8 9 8 M6 10v10h12V10 M10 20v-6h4v6'
+};
+function icon(k) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+}
+for (const i of document.querySelectorAll('[data-icon]'))
+  i.innerHTML = icon(i.dataset.icon);
+let renderer;
+try {
+  renderer = new Renderer(cv)
+}catch (err) {
+  $('#error').hidden = false;
+  $('#error').textContent = '工場の描画を開始できなかった。ページを再読み込みしてね。';
+  throw err
+}
+const ui = {
+  mode: 'hand',
+  dir: 0,
+  hover: null,
+  hoverCan: null,
+  held: null,
+  drop: null,
+  particles: [],
+  selected: 0
+};
+const prices = [15, 35, 65, 100, 150], coinReward = 5;
+const state = emptyState(), keys = new Set(), stickInput = [0, 0];
+let gesture = null, stickId = null, soundOn = true, osc = null, dirty = false, lastSave = 0, paused = false, toastTimer = 0, frame = 0, simTime = 0, prev = 0, acc = 0, saveOK = true;
+function finiteVec(v, len, lim = 60) {
+  return Array.isArray(v) && v.length === len && v.every(n => Number.isFinite(n) && Math.abs(n) <= lim)
+}
+function restore() {
+  try {
+    const d = JSON.parse(localStorage.getItem(storageKey));
+    if (!d || d.v !== 1 || !Array.isArray(d.belts))
+      return false;
+    state.belts.clear();
+    for (const row of d.belts) {
+      if (!Array.isArray(row))
+        continue;
+      const [x, z, dir] = row;
+      if (allowedCell(x, z) && Number.isInteger(dir) && dir >= 0 && dir<4)
+        state.belts.set(cellKey(x, z), dir)
+    }
+    state.plates = Number.isSafeInteger(d.plates) && d.plates >= 0 ? d.plates: 0;
+    soundOn = d.sound !== false;
+    state.coins = Number.isSafeInteger(d.coins) && d.coins >= 0 ? d.coins: state.plates*coinReward;
+    if (Array.isArray(d.slots) && d.slots.length) {
+      state.slots = d.slots.slice(0, 6).map(item => item && Number.isInteger(item.skin) && item.skin >= 0 && item.skin<skins.length ? {skin: item.skin, q: finiteVec(item.q, 4, 1.01) ? item.q: [0, 0, 0, 1]}: null);
+      ui.selected = clamp(Math.trunc(d.selected) || 0, 0, state.slots.length-1)
+    }
+    if (finiteVec(d.view, 3)) {
+      camera.x = clamp(d.view[0], -5.5, 5.5);
+      camera.z = clamp(d.view[2], -3.5, 3.5)
+    }
+    for (const v of (Array.isArray(d.cans) ? d.cans: []).slice(0, MAX_CANS+prices.length+1)) {
+      if (!finiteVec(v.p, 3) || !finiteVec(v.q, 4, 1.01) || !finiteVec(v.v, 3) || !finiteVec(v.w, 3))
+        continue;
+      const b = createCan(state, v.p);
+      b.q = v.q;
+      b.v = v.v;
+      b.w = v.w;
+      b.skin = Number.isInteger(v.skin) ? clamp(v.skin, 0, 3): 0
+    }
+    if (d.press && Number.isFinite(d.press.time) && d.press.time<1.04 && d.press.time >= 0)
+      state.press = {time: d.press.time, skin: clamp(Math.trunc(d.press.skin) || 0, 0, 3), paid: !!d.press.paid};
+    return true
+  }catch {
+    return false
+  }
+}
+function save() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify( {
+      v: 1,
+      belts: [...state.belts].map(([k, d]) => [...k.split(',').map(Number), d]),
+      cans: state.cans.map(( {p, q, v, w, skin}) => ( {
+        p,
+        q,
+        v,
+        w,
+        skin
+      })),
+      press: state.press,
+      plates: state.plates,
+      view: [camera.x, 0, camera.z],
+      coins: state.coins,
+      slots: state.slots,
+      selected: ui.selected,
+      sound: soundOn
+    }));
+    dirty = false;
+    lastSave = performance.now()
+  }catch {
+    if (saveOK) {
+      notice('このブラウザでは自動保存できないよ');
+      saveOK = false
+    }
+  }
+}
+if (!restore()) {
+  createCan(state, [-1.73, .26, .69], 1.51);
+  createCan(state, [-1.20, .34, .96], .18);
+  createCan(state, [-.78, .3, .60], 1.30);
+  createCan(state, [-2.95, .75, -1], .2)
+}
+function notice(t) {
+  const el = $('#notice');
+  el.textContent = t;
+  el.style.opacity = 1;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.style.opacity = 0, 1800)
+}
+function audioReady() {
+  if (!soundOn || osc)
+    return;
+  try {
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (A)
+      osc = new A()
+  }catch {
+  }
+}
+function ping(hz, duration, volume = .028, type = 'triangle', end = hz*.58) {
+  if (!soundOn || !osc || osc.state !== 'running')
+    return;
+  const a = osc.createOscillator(), g = osc.createGain(), t = osc.currentTime;
+  a.type = type;
+  a.frequency.setValueAtTime(hz, t);
+  a.frequency.exponentialRampToValueAtTime(end, t+duration);
+  g.gain.setValueAtTime(volume, t);
+  g.gain.exponentialRampToValueAtTime(.0001, t+duration);
+  a.connect(g);
+  g.connect(osc.destination);
+  a.start(t);
+  a.stop(t+duration+.01)
+}
+document.addEventListener('pointerdown', () => {
+  audioReady();
+  if (osc?.state === 'suspended')
+    osc.resume().catch (() => {
+    })
+}, {passive: true});
+function updateScore() {
+  const n = state.plates, targets = [3, 10, 25, 50, 100], target = targets.find(t => t>n) || ((Math.floor(n/100)+1)*100);
+  $('#count').textContent = n;
+  $('#goal').textContent = 'アルミ板を'+target+'枚つくる';
+  $('#progress').textContent = n+' / '+target;
+  $('#bar').style.width = clamp(n/target*100, 0, 100)+'%';
+  updateHint()
+}
+function factoryEvent(kind) {
+  dirty = true;
+  if (kind === 'plate') {
+    state.coins += coinReward;
+    updateScore();
+    refreshWallet();
+    ping(135, .22, .085, 'triangle', 42);
+    ping(510, .13, .024, 'square', 170);
+    for (let i = 0; i<10; i++)
+      ui.particles.push( {
+        p: [1, .59, -1],
+        v: [(Math.random()-.5)*2, .65+Math.random()*1.1, (Math.random()-.5)*2],
+        age: 0,
+        life: .28+Math.random()*.15,
+        color: i%2 ? paint.gold: paint.light
+      })
+  } else if (kind === 'press')
+    ping(215, .10, .014);
+  else if (kind === 'feed')
+    ping(200, .065, .009)
+}
+function updateHint() {
+  const hasItem = state.slots[ui.selected];
+  $('#hint').textContent = ui.mode === 'build' ? '床をタップしてベルトを設置': ui.mode === 'erase' ? '撤去するベルトをタップ': hasItem ? '床かプレス台をタップして落とす': state.plates<3 ? '缶をタップで拾う・ドラッグで運ぶ': 'ベルトをつないで自動化しよう'
+}
+function refreshWallet() {
+  const price = prices[state.slots.length-1], btn = $('#expand');
+  $('#coins').textContent = state.coins;
+  btn.hidden = price === undefined;
+  if (price !== undefined) {
+    $('#cost').textContent = price;
+    btn.classList.toggle('affordable', state.coins >= price);
+    btn.title = state.slots.length+1+'枠目を'+price+'コインで開放';
+    btn.setAttribute('aria-label', btn.title)
+  }
+}
+function refreshSlots() {
+  const row = $('#slots');
+  row.replaceChildren();
+  state.slots.forEach((item, index) => {
+    const b = document.createElement('button');
+    b.className = 'slot'+(ui.selected === index ? ' current': '');
+    b.setAttribute('aria-pressed', String(ui.selected === index));
+    b.setAttribute('aria-label', '手持ち'+(index+1)+' '+(item ? '空き缶': '空き枠'));
+    b.title = b.getAttribute('aria-label');
+    const n = document.createElement('small');
+    n.textContent = index+1;
+    b.append(n);
+    const graphic = document.createElement('span');
+    graphic.className = item ? 'item': 'empty';
+    if (item)
+      graphic.style.setProperty('--can', skins[item.skin]);
+    b.append(graphic);
+    b.onclick = () => chooseSlot(index);
+    row.append(b)
+  });
+  refreshWallet();
+  updateHint()
+}
+function chooseSlot(index) {
+  if (index<0 || index >= state.slots.length)
+    return;
+  mode('hand');
+  ui.selected = index;
+  refreshSlots();
+  dirty = true
+}
+function collect(can) {
+  let index = state.slots[ui.selected] ? state.slots.indexOf(null): ui.selected;
+  if (index<0) {
+    notice('手持ちがいっぱい。床をタップして1個置こう');
+    return
+  }
+  const at = state.cans.indexOf(can);
+  if (at<0)
+    return;
+  state.slots[index] = {skin: can.skin, q: can.q.slice()};
+  state.cans.splice(at, 1);
+  ui.selected = index;
+  ui.hoverCan = null;
+  refreshSlots();
+  ping(780, .085, .024, 'sine', 1020);
+  save()
+}
+function placeStored(x, y) {
+  const item = state.slots[ui.selected];
+  if (!item)
+    return;
+  const raised = camera.plane(x, y, DECK);
+  const deck = deckAt(state, raised[0], raised[2]);
+  const p = deck ? raised: camera.plane(x, y, 0);
+  if (Math.abs(p[0])>5.39 || Math.abs(p[2])>3.37 || cellAt(p[0], p[2]).join(',') === SOURCE.join(',')) {
+    notice('工場の床かベルト、プレス台を選んでね');
+    return
+  }
+  const b = createCan(state, [p[0], p[1]+.79, p[2]]);
+  b.skin = item.skin;
+  b.q = item.q.slice();
+  state.slots[ui.selected] = null;
+  refreshSlots();
+  ping(300, .09, .018);
+  save()
+}
+$('#expand').onclick = () => {
+  const cost = prices[state.slots.length-1];
+  if (cost === undefined)
+    return;
+  if (state.coins<cost) {
+    notice('あと'+(cost-state.coins)+'コイン（アルミ板1枚で5コイン）');
+    return
+  }
+  state.coins -= cost;
+  state.slots.push(null);
+  chooseSlot(state.slots.length-1);
+  ping(870, .18, .03, 'sine', 1250);
+  notice('手持ちが'+state.slots.length+'枠になった');
+  save()
+};
+function setSound() {
+  const b = $('#sound');
+  b.innerHTML = icon(soundOn ? 'sound': 'mute');
+  b.setAttribute('aria-pressed', String(soundOn));
+  b.title = soundOn ? '効果音をオフ': '効果音をオン'
+}
+$('#sound').onclick = () => {
+  soundOn = !soundOn;
+  if (soundOn) {
+    audioReady();
+    osc?.resume().catch (() => {
+    });
+    ping(580, .11)
+  }
+  setSound();
+  save()
+};
+function releaseHold(withVelocity = true) {
+  if (!ui.held)
+    return;
+  const b = ui.held;
+  const v = gesture?.velocity || [0, 0, 0];
+  if (ui.drop)
+    b.p[0] = ui.drop[0], b.p[2] = ui.drop[2];
+  b.v = withVelocity ? mul(v, .50): [0, 0, 0];
+  b.v[1] = -.12;
+  b.w = withVelocity ? [b.v[2]*.6, 0, -b.v[0]*.6]: [0, 0, 0];
+  ui.held = null;
+  ui.drop = null;
+  dirty = true
+}
+function cancelGesture() {
+  releaseHold(false);
+  if (gesture && cv.hasPointerCapture?.(gesture.id))
+    cv.releasePointerCapture(gesture.id);
+  gesture = null;
+  cv.style.cursor = 'grab'
+}
+function mode(name) {
+  cancelGesture();
+  ui.mode = name;
+  updateHint();
+  ui.hover = null;
+  ui.hoverCan = null;
+  $('#buildopts').hidden = name !== 'build';
+  for (const b of document.querySelectorAll('[data-mode]')) {
+    const on = b.dataset.mode === name;
+    b.classList.toggle('sel', on);
+    b.setAttribute('aria-pressed', String(on))
+  }
+  cv.style.cursor = name === 'hand' ? 'grab': 'crosshair';
+  updateDirection()
+}
+function updateDirection() {
+  $('#direction').textContent = ['東向き', '南向き', '西向き', '北向き'][ui.dir]
+}
+function rotate() {
+  ui.dir = (ui.dir+1)%4;
+  updateDirection();
+  ping(410, .065, .02)
+}
+for (const b of document.querySelectorAll('[data-mode]'))
+  b.onclick = () => mode(b.dataset.mode);
+$('#rotate').onclick = rotate;
+function editCell(cell) {
+  if (!cell)
+    return;
+  const [x, z] = cell;
+  if (!allowedCell(x, z)) {
+    notice('床の空いているマスを選んでね');
+    return
+  }
+  const k = cellKey(x, z);
+  if (ui.mode === 'build') {
+    state.belts.set(k, ui.dir);
+    for (const b of state.cans) {
+      if (Math.abs(b.p[0]-x)<.50 && Math.abs(b.p[2]-z)<.48 && b.p[1]<DECK+R)
+        b.p[1] = DECK+HALF+.018
+    }
+    ping(290, .105, .038, 'triangle', 110)
+  } else {
+    if (!state.belts.delete(k))
+      return;
+    ping(165, .13, .032)
+  }
+  renderer.setFixed(staticYard(state));
+  dirty = true;
+  save()
+}
+function resetView() {
+  camera.yaw = .39;
+  camera.pitch = .78;
+  camera.zoom = 1;
+  camera.x = 0;
+  camera.z = 0;
+  resize()
+}
+function zoom(f) {
+  camera.zoom = clamp(camera.zoom*f, .66, 2.3);
+  resize()
+}
+$('#zoomIn').onclick = () => zoom(1.16);
+$('#zoomOut').onclick = () => zoom(1/1.16);
+$('#home').onclick = resetView;
+function resetStick() {
+  stickId = null;
+  stickInput.fill(0);
+  $('#knob').style.transform = ''
+}
+function help(open) {
+  paused = open;
+  $('.sheetback').hidden = !open;
+  keys.clear();
+  resetStick();
+  cancelGesture();
+  if (open)
+    $('#resume').focus();
+  else $('#help').focus()
+}
+$('#help').onclick = () => help(true);
+$('#resume').onclick = $('.close').onclick = () => help(false);
+$('.sheetback').onclick = e => {
+  if (e.target === $('.sheetback'))
+    help(false)
+};
+function resize() {
+  camera.update(cv.clientWidth || 1, cv.clientHeight || 1)
+}
+window.addEventListener('resize', resize);
+resize();
+function pickCan(x, y, type) {
+  let best = null, dist = Infinity;
+  for (const b of state.cans) {
+    const p = camera.screen(b.p), dx = x-p[0], dy = y-p[1], r = Math.max(type === 'touch' ? 19: 9, camera.scale*.25);
+    const d = (dx*dx+dy*dy)/(r*r)-p[2]*.001;
+    if (d<1 && d<dist) {
+      dist = d;
+      best = b
+    }
+  }
+  return best
+}
+function cellFromPoint(x, y) {
+  const hit = camera.plane(x, y, DECK), c = cellAt(hit[0], hit[2]);
+  if (state.belts.has(cellKey(...c)))
+    return c;
+  const p = camera.plane(x, y, 0);
+  return cellAt(p[0], p[2])
+}
+function setTarget(x, y, stamp) {
+  const g = gesture, hit = camera.plane(x, y, g.plane);
+  let px = clamp(hit[0]+g.offset[0], -5.30, 5.30), pz = clamp(hit[2]+g.offset[2], -3.28, 3.28);
+  const raised = camera.plane(x, y, DECK), onDeck = deckAt(state, raised[0]+g.offset[0], raised[2]+g.offset[2]);
+  if (onDeck) {
+    px = clamp(raised[0]+g.offset[0], -5.30, 5.30);
+    pz = clamp(raised[2]+g.offset[2], -3.28, 3.28)
+  } else if (g.plane>0) {
+    const floor = camera.plane(x, y, 0);
+    px = clamp(floor[0]+g.offset[0], -5.30, 5.30);
+    pz = clamp(floor[2]+g.offset[2], -3.28, 3.28)
+  }
+  const ground = deckAt(state, px, pz)?.h || 0, prev = ui.drop;
+  ui.drop = [px, ground, pz];
+  const dt = Math.max(.008, (stamp-g.lastT)/1000);
+  if (prev && dt<.14) {
+    g.velocity = [clamp((px-prev[0])/dt, -2.6, 2.6), 0, clamp((pz-prev[2])/dt, -2.6, 2.6)]
+  } else g.velocity = [0, 0, 0];
+  g.lastT = stamp
+}
+cv.addEventListener('pointerdown', e => {
+  if (paused || gesture || e.button !== 0)
+    return;
+  const x = e.clientX, y = e.clientY, b = ui.mode === 'hand' ? pickCan(x, y, e.pointerType): null;
+  cv.setPointerCapture(e.pointerId);
+  gesture = {
+    id: e.pointerId,
+    x,
+    y,
+    sx: x,
+    sy: y,
+    look: ui.mode === 'hand' && !b,
+    build: ui.mode !== 'hand',
+    dragged: false,
+    lastT: e.timeStamp,
+    velocity: [0, 0, 0]
+  };
+  if (b) {
+    ui.held = b;
+    ui.hoverCan = null;
+    gesture.plane = deckAt(state, b.p[0], b.p[2])?.h || 0;
+    const pt = camera.plane(x, y, gesture.plane);
+    // Blend off-centre grabs toward the item's footprint, keeping the final target visible.
+    gesture.offset = [clamp(b.p[0]-pt[0], -.10, .10), 0, clamp(b.p[2]-pt[2], -.10, .10)];
+    ui.drop = [b.p[0], gesture.plane, b.p[2]];
+    b.v = [0, 0, 0];
+    b.w = [0, 0, 0];
+    cv.style.cursor = 'grabbing';
+    ping(490, .055, .016)
+  } else if (gesture.build)
+    ui.hover = cellFromPoint(x, y);
+  else cv.style.cursor = 'grabbing';
+  e.preventDefault()
+});
+cv.addEventListener('pointermove', e => {
+  const x = e.clientX, y = e.clientY, g = gesture;
+  if (!g) {
+    if (paused)
+      return;
+    if (ui.mode === 'hand') {
+      ui.hoverCan = pickCan(x, y, e.pointerType);
+      cv.style.cursor = ui.hoverCan ? 'pointer': 'grab'
+    } else ui.hover = cellFromPoint(x, y);
+    return
+  }
+  if (e.pointerId !== g.id)
+    return;
+  if (Math.hypot(x-g.sx, y-g.sy)>5)
+    g.dragged = true;
+  if (ui.held && g.dragged)
+    setTarget(x, y, e.timeStamp);
+  else if (g.look || (g.build && g.dragged)) {
+    camera.yaw -= (x-g.x)*.007;
+    camera.pitch = clamp(camera.pitch+(y-g.y)*.005, .42, 1.46);
+    resize();
+    ui.hover = null
+  }
+  g.x = x;
+  g.y = y;
+  e.preventDefault()
+});
+function endGesture(e, cancel) {
+  const g = gesture;
+  if (!g || g.id !== e.pointerId)
+    return;
+  if (ui.held) {
+    const can = ui.held;
+    if (!cancel && !g.dragged) {
+      ui.held = null;
+      ui.drop = null;
+      collect(can)
+    } else {
+      if (!cancel)
+        setTarget(e.clientX, e.clientY, e.timeStamp);
+      if (ui.drop && g.dragged)
+        can.p[1] = Math.max(can.p[1], ui.drop[1]+.55);
+      releaseHold(!cancel)
+    }
+  } else if (!cancel && !g.dragged) {
+    if (g.build)
+      editCell(cellFromPoint(e.clientX, e.clientY));
+    else if (g.look)
+      placeStored(e.clientX, e.clientY)
+  }
+  gesture = null;
+  if (cv.hasPointerCapture(e.pointerId))
+    cv.releasePointerCapture(e.pointerId);
+  if (e.pointerType !== 'mouse')
+    ui.hover = null;
+  ui.hoverCan = null;
+  cv.style.cursor = ui.mode === 'hand' ? 'grab': 'crosshair'
+}
+cv.onpointerup = e => endGesture(e, false);
+cv.onpointercancel = e => endGesture(e, true);
+cv.onlostpointercapture = e => {
+  if (gesture?.id === e.pointerId)
+    endGesture(e, true)
+};
+cv.onpointerleave = () => {
+  if (!gesture) {
+    ui.hover = null;
+    ui.hoverCan = null
+  }
+};
+cv.onwheel = e => {
+  e.preventDefault();
+  if (!paused && !ui.held)
+    zoom(Math.exp(-clamp(e.deltaY, -100, 100)*.0025))
+};
+const stick = $('#stick');
+function moveStick(e) {
+  const r = stick.getBoundingClientRect(), dx = e.clientX-r.left-r.width/2, dy = e.clientY-r.top-r.height/2, reach = r.width*.31, len = Math.hypot(dx, dy), factor = 1/Math.max(reach, len);
+  stickInput[0] = dx*factor;
+  stickInput[1] = dy*factor;
+  $('#knob').style.transform = 'translate('+stickInput[0]*reach+'px,'+stickInput[1]*reach+'px)'
+}
+stick.onpointerdown = e => {
+  if (stickId !== null || paused)
+    return;
+  stickId = e.pointerId;
+  stick.setPointerCapture(e.pointerId);
+  moveStick(e);
+  e.preventDefault()
+};
+stick.onpointermove = e => {
+  if (e.pointerId === stickId)
+    moveStick(e)
+};
+stick.onpointerup = stick.onpointercancel = stick.onlostpointercapture = e => {
+  if (e.pointerId === stickId)
+    resetStick()
+};
+const moveCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'];
+window.onkeydown = e => {
+  if (e.metaKey || e.ctrlKey || e.altKey)
+    return;
+  if (e.code === 'Escape') {
+    if (paused)
+      help(false);
+    else mode('hand');
+    return
+  }
+  if (paused)
+    return;
+  if (moveCodes.includes(e.code)) {
+    keys.add(e.code);
+    e.preventDefault()
+  } else if (!e.repeat) {
+    if (e.code === 'KeyR' && ui.mode === 'build')
+      rotate();
+    if (e.code === 'KeyH')
+      mode('hand');
+    if (e.code === 'KeyB')
+      mode('build');
+    if (e.code === 'KeyX')
+      mode('erase');
+    if (/^Digit[1-6]$/.test(e.code))
+      chooseSlot(Number(e.code.slice(-1))-1)
+  }
+};
+window.onkeyup = e => keys.delete(e.code);
+function clearControls() {
+  keys.clear();
+  resetStick();
+  cancelGesture();
+  save()
+}
+window.addEventListener('blur', clearControls);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearControls();
+    acc = 0;
+    prev = 0
+  }
+});
+window.addEventListener('pagehide', save);
+function panCamera(dt) {
+  const key = (a, b) => Number(keys.has(a) || keys.has(b));
+  let dx = stickInput[0]+key('KeyD', 'ArrowRight')-key('KeyA', 'ArrowLeft'), dz = stickInput[1]+key('KeyS', 'ArrowDown')-key('KeyW', 'ArrowUp');
+  const length = Math.hypot(dx, dz);
+  if (length<.065)
+    return;
+  const speed = dt*3.1/(Math.max(1, length)*camera.zoom), dir = add(mul(camera.right, dx), mul(camera.forward, dz));
+  camera.x = clamp(camera.x+dir[0]*speed, -5.5, 5.5);
+  camera.z = clamp(camera.z+dir[2]*speed, -3.5, 3.5);
+  dirty = true
+}
+function updateTag(id, p) {
+  const tag = $(id), v = camera.screen(p);
+  tag.style.transform = 'translate('+Math.round(v[0])+'px,'+Math.round(v[1]-10)+'px) translate(-50%,-100%)'
+}
+function animate(now) {
+  const dt = prev ? clamp((now-prev)/1000, 0, .075): 0;
+  prev = now;
+  if (!paused && !document.hidden) {
+    panCamera(dt);
+    if (ui.held && ui.drop && gesture?.dragged) {
+      const b = ui.held, target = [ui.drop[0], ui.drop[1]+.82, ui.drop[2]], blend = 1-Math.exp(-dt*18);
+      b.p = b.p.map((v, i) => mix(v, target[i], blend))
+    }
+    acc += dt;
+    while (acc >= 1/120) {
+      stepFactory(state, 1/120, ui.held, factoryEvent);
+      acc -= 1/120;
+      simTime += 1/120
+    }
+    for (const p of ui.particles) {
+      p.age += dt;
+      p.v[1] -= 4*dt;
+      p.p = add(p.p, mul(p.v, dt))
+    }
+    ui.particles = ui.particles.filter(v => v.age<v.life);
+    if (dirty && now-lastSave>4000 && !ui.held)
+      save()
+  }
+  renderer.draw(liveYard(state, ui, simTime));
+  updateTag('#tagSource', [-4.10, 1.49, -1]);
+  updateTag('#tagPress', [1, 1.99, -1.12]);
+  frame = requestAnimationFrame(animate)
+}
+renderer.setFixed(staticYard(state));
+mode('hand');
+setSound();
+refreshSlots();
+updateScore();
+frame = requestAnimationFrame(animate);
