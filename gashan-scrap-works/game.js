@@ -31,7 +31,6 @@ const ui = {
   dir: 0,
   beltType: 'straight',
   erasePolicy: 'refund',
-  guideCell: null,
   placingMachine: false,
   hover: null,
   hoverCan: null,
@@ -362,7 +361,6 @@ function mode(name) {
   $('#buildopts').hidden = name !== 'build';
   $('#beltPicker').hidden = name !== 'build';
   $('#eraseopts').hidden = name !== 'erase';
-  if(name!=='build')ui.guideCell=null;
   $('#rackButton').hidden = name !== 'hand';
   for (const b of document.querySelectorAll('[data-mode]')) {
     const on = b.dataset.mode === name;
@@ -387,7 +385,7 @@ for(const [id,a] of Object.entries(beltRules.types)){
   beltSelect.append(opt);
 }
 beltSelect.value=ui.beltType;
-beltSelect.onchange=()=>{if(beltRules.valid(beltSelect.value)){ui.beltType=beltSelect.value;ui.guideCell=null;updateDirection();updateHint();}};
+beltSelect.onchange=()=>{if(beltRules.valid(beltSelect.value)){ui.beltType=beltSelect.value;updateDirection();updateHint();}};
 $('#buyBelt').onclick=()=>{
   const t=ui.beltType,price=beltRules.types[t].cost;
   if(beltRules.buy(state,t,1)){notice(beltRules.types[t].name+' を1個購入 −'+price+' C');refreshWallet();save();}
@@ -447,7 +445,6 @@ function editCell(cell) {
     }
     ping(165, .13, .032)
   }
-  if(ui.guideCell&&ui.guideCell[0]===x&&ui.guideCell[1]===z)ui.guideCell=null;
   refreshWallet();
   renderer.setFixed(staticYard(state));
   dirty = true;

@@ -253,13 +253,12 @@ function industryStart(){
     const t=T[id],held=R.spareCount(M,id);
     if(!t||owned()>=60||(!held&&(M.rep<t.rep||state.coins<t.cost))){notice('設備の配置条件を満たしていない');return;}
     if(dialog.open)dialog.close();
-    mode('build');ui.guideCell=null;buildType=id;ui.placingMachine=true;$('#beltPicker').hidden=true;updateDirection();updateHint();notice(t.name+'：空いている床をタップ'+(held?'（持ち物から無料）':''));
+    mode('build');buildType=id;ui.placingMachine=true;$('#beltPicker').hidden=true;updateDirection();updateHint();notice(t.name+'：空いている床をタップ'+(held?'（持ち物から無料）':''));
   }
-  function selectBelt(id,guide=null){
+  function selectBelt(id){
     if(!beltRules.valid(id))return;
     if(dialog.open)dialog.close();
-    ui.beltType=id;$('#beltType').value=id;mode('build');ui.guideCell=guide;
-    if(guide)ui.dir=0;
+    ui.beltType=id;$('#beltType').value=id;mode('build');
     updateDirection();updateHint();
   }
   function action(b){
@@ -587,31 +586,27 @@ function industryStart(){
   el('#openInventory').onclick=()=>open('inventory');
   function handPress(){
     if(dialog.open)dialog.close();
-    mode('hand');resetView();notice('缶をドラッグしてプレス台に落とすと板とコインが手に入る。');
+    mode('hand');notice('好きなプレス台に缶を入れると、アルミ板とコインが手に入る。');
   }
-  const goal=(title,detail,label,run,highlight=false)=>({title,detail,label,run,highlight});
-  const orderGoal=(title='契約を受注しよう',detail='取引先からの注文を選んで、製品を納品すると評判が上がる。')=>goal(title,detail,'契約を開く',()=>open('orders'));
-  function missingLine(){
-    return [-3,-2,-1,0].map(x=>[x,-1]).filter(([x,z])=>!industryMachineAt(state,x,z)&&(!state.belts.has(cellKey(x,z))||state.belts.get(cellKey(x,z))!==0||beltRules.info(state,cellKey(x,z)).type!=='straight'));
-  }
+  const goal=(title,detail,label,run)=>({title,detail,label,run});
+  const orderGoal=(title='契約を受注しよう！',detail='取引先からの注文を選ぼう。製品を納品すると評判が上がる。')=>goal(title,detail,'契約を開く',()=>open('orders'));
   function plateGoal(n=1){
-    const missing=missingLine(),canGuide=missing.length&&[-3,-2,-1,0].every(x=>!industryMachineAt(state,x,-1));
-    if(canGuide&&state.coins>=Math.max(0,beltRules.quote(state,cellKey(...missing[0]),'straight'))){
-      const cell=missing[0];
-      return goal('プレス台までベルトをつなぐ','黄色く光るマスに直線ベルトを設置。残り '+missing.length+' マス。','設置場所を表示',()=>selectBelt('straight',cell));
-    }
-    return goal('アルミ板をあと '+Math.max(1,n)+' 枚作ろう','缶をプレス台に入れると1枚につき5コイン。自動ラインでも作れる。','プレス台へ',handPress,true);
+    const count=Math.max(1,n);
+    return goal('アルミ板をあと '+count+' 枚作ろう！','缶をプレス台に入れると1枚につき5 C。ベルトを使って自動化してもOK。','工場で作業',handPress);
   }
-  function earnGoal(cost){
-    if(state.orders.stock>=3)return goal('設備の資金を集める','あと '+Math.max(0,cost-state.coins)+' C。アルミ板を市場で売るか契約を納品しよう。','倉庫・市場',()=>open('stock'));
-    return plateGoal(Math.max(1,Math.ceil((cost-state.coins)/5)));
+  function earnGoal(cost,forName='設備'){
+    const shortage=Math.max(0,cost-state.coins);
+    if(state.orders.stock>=3)return goal('あと '+shortage+' C 稼ごう！',forName+' の購入・作業資金が必要。板や部品の販売・契約納品で稼げるよ。','倉庫・市場',()=>open('stock'));
+    const count=Math.max(1,Math.ceil(shortage/5));
+    return goal('アルミ板をあと '+count+' 枚作ろう！',forName+' にあと '+shortage+' C 必要。板1枚で5 C 獲得。','工場で作業',handPress);
   }
   function buildGoal(id){
     const t=T[id],held=R.spareCount(M,id);
-    if(!held&&M.rep<t.rep)return orderGoal('評判を '+t.rep+' まで上げよう',t.name+' を解放するには、あと '+(t.rep-M.rep)+' の評判が必要。');
-    if(!held&&state.coins<t.cost)return earnGoal(t.cost);
-    if(owned()>=60)return goal('設備の配置を見直そう','設置上限に達している。使わない設備は回収または返金できる。','稼働管理',()=>open('stations'));
-    return goal(t.name+' を設置しよう',held?'持ち物から無料で配置できる。':'購入 '+t.cost+' C。空きマスを選んで配置。','配置する',()=>beginBuild(id));
+    if(!held&&M.rep<t.rep)return orderGoal('評判を '+t.rep+' まで上げよう！',t.name+' の解放には、あと '+(t.rep-M.rep)+' の評判が必要。');
+    if(!held&&state.coins<t.cost)return earnGoal(t.cost,t.name);
+    if(owned()>=60)return goal('使っていない設備を回収しよう！','設置上限に達している。設備を回収するか返金すれば、新しい設備を置ける。','稼働管理',()=>open('stations'));
+    if(held)return goal(t.name+' を1台設置しよう！','持ち物に '+held+' 台あるよ。好きな空きマスに無料で設置できる。','持ち物を開く',()=>open('inventory'));
+    return goal(t.name+' を1台買おう！','価格 '+t.cost+' C。'+(t.info||'新しい部品を生産できるようになる。')+' 設置場所は自由。','設備購入を開く',()=>open('build'));
   }
   function produceGoal(id,n,seen=new Set()){
     if(id==='plate')return plateGoal(Math.max(1,n-qty(id)));
@@ -623,7 +618,7 @@ function industryStart(){
     const [rid,r]=pair,type=Object.keys(T).find(k=>T[k].recipes?.includes(rid));
     const producing=M.machines.filter(v=>v.recipe===rid);
     const finished=producing.find(v=>v.buffer[id]);
-    if(finished)return goal(I[id].name+' を回収しよう','設備に '+finished.buffer[id]+' 個完成している。','回収画面へ',()=>open('stations',k(finished)));
+    if(finished)return goal(I[id].name+' を回収しよう！','設備に '+finished.buffer[id]+' 個完成している。','回収画面へ',()=>open('stations',k(finished)));
     if(!producing.length){
       const switchable=M.machines.find(v=>v.type===type&&R.idle(v));
       if(switchable)return goal('生産品目を切り替える',T[type].name+' で「'+r.name+'」を選ぼう。','設備を開く',()=>open('stations',k(switchable)));
@@ -632,44 +627,39 @@ function industryStart(){
     }
     const v=producing.find(v=>!v.job&&!buffered(v)&&v.enabled&&supply.supplied.has(v)&&v.wear<100)||producing[0];
     if(v.job&&supply.supplied.has(v))return goal(I[id].name+' を加工中','残り '+Math.ceil(v.job.remaining)+' 秒。次の材料や注文を確認しよう。','加工状況',()=>open('stations',k(v)));
-    if(!v.enabled)return goal(T[v.type].name+' を稼働させよう','設備が停止している。稼働ボタンを押そう。','設備を開く',()=>open('stations',k(v)));
+    if(!v.enabled)return goal(T[v.type].name+' を稼働させよう！','設備が停止している。稼働ボタンを押そう。','設備を開く',()=>open('stations',k(v)));
     if(!supply.supplied.has(v)){
       if(R.spareCount(M,'generator')||state.coins>=T.generator.cost)return buildGoal('generator');
       return goal('電力不足を解消しよう','他の設備を止めるか、この設備の電力優先度を上げよう。','電力管理',()=>open('stations',k(v)));
     }
-    if(v.wear>=100)return state.coins<R.repairCost(M,v)?earnGoal(R.repairCost(M,v)):goal(T[v.type].name+' を修理しよう','摩耗100%のため加工が止まっている。','修理画面へ',()=>open('stations',k(v)));
+    if(v.wear>=100)return state.coins<R.repairCost(M,v)?earnGoal(R.repairCost(M,v)):goal(T[v.type].name+' を修理しよう！','摩耗100%のため加工が止まっている。','修理画面へ',()=>open('stations',k(v)));
     for(const [input,count] of Object.entries(r.input)){
       if(qty(input)<count)return produceGoal(input,count,seen);
     }
-    return goal(I[id].name+' の加工を始めよう','必要材料はそろった。「材料セット・始動」を押す。','加工画面へ',()=>open('stations',k(v)));
+    return goal(I[id].name+' の加工を始めよう！','必要材料はそろった。「材料セット・始動」を押す。','加工画面へ',()=>open('stations',k(v)));
   }
   function nextGoal(){
-    if(ui.placingMachine&&buildType)return goal(T[buildType].name+' の設置場所を選ぼう','空きマスをタップすると配置できる。','配置を中止',()=>mode('hand'));
-    if(ui.guideCell&&ui.mode==='build')return goal('黄色いマスにベルトを置こう','床の黄色い枠をタップ。矢印は東向き。','配置を中止',()=>mode('hand'));
     const ready=M.active.find(c=>qty(c.item)>=c.qty);
-    if(ready)return orderGoal('契約品を納品しよう！',I[ready.item].name+' '+ready.qty+' 個がそろった。報酬 '+ready.reward+' C と評判を獲得。');
+    if(ready)return orderGoal(I[ready.item].name+' を '+ready.qty+' 個納品しよう！','契約品がそろった。報酬 '+ready.reward+' C と評判を獲得。');
     if(M.active.length){
       const c=M.active[0];return produceGoal(c.item,c.qty);
     }
     if(M.rep<2){
       if(!state.plates)return plateGoal(1);
-      const line=missingLine();
-      if(line.length&&state.coins>=2&&state.orders.stock<7&&[-3,-2,-1,0].every(x=>!industryMachineAt(state,x,-1)))return plateGoal(1);
-      return orderGoal('最初の契約を受注しよう','アルミ板の注文を選び、必要な枚数を作って納品しよう。');
+      return orderGoal('アルミ板の契約を受注しよう！','必要な枚数を作って納品すると、評判が上がって設備が解放される。');
     }
     const unlocks=[[2,'strip'],[2,'drilled'],[3,'wire'],[4,'gear'],[5,'frame'],[5,'panel'],[8,'circuit'],[8,'motor'],[12,'robot'],[12,'turbine'],[20,'core']];
     if(M.stats.cycles>=2&&!M.research.logistics&&state.coins>=R.research.logistics.cost)
-      return goal('自動搬送を研究しよう','材料投入と完成品回収を自動化できる。','研究所へ',()=>open('research'));
+      return goal('自動搬送を研究しよう！','材料投入と完成品回収を自動化できる。','研究所へ',()=>open('research'));
     const pending=unlocks.find(([rep,id])=>M.rep>=rep&&!M.stats.produced[id]&&!qty(id));
     if(pending)return produceGoal(pending[1],1);
     const milestone=R.milestones.find(a=>!M.claimed[a.id]&&a.check(M));
-    if(milestone)return goal('実績報酬を受け取ろう',milestone.name+' 達成！ ＋'+milestone.reward+' C','実績を開く',()=>open('milestones'));
-    return orderGoal('次の契約で工場を発展させよう','高い評判で新設備を解放。新しい製品に挑戦しよう。');
+    if(milestone)return goal('実績報酬を受け取ろう！',milestone.name+' 達成！ ＋'+milestone.reward+' C','実績を開く',()=>open('milestones'));
+    return orderGoal('次の契約を受注しよう！','高い評判で新設備を解放。新しい製品に挑戦しよう。');
   }
   function updateGuide(){
     const g=nextGoal(),sig=g.title+'|'+g.detail+'|'+g.label;
     guideHandler=g.run;
-    el('#tagPress').classList.toggle('guide-highlight',!!g.highlight);
     if(sig===guideSignature)return;
     guideSignature=sig;el('#nextTitle').textContent=g.title;el('#nextDetail').textContent=g.detail;el('#guideAction').textContent=g.label;
   }
