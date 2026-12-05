@@ -388,6 +388,15 @@ function liveYard(s, ui, time) {
       }
     }
   }
+  if(ui.guideCell&&ui.mode==='build'){
+    const [x,z]=ui.guideCell,level=(s.belts.has(cellKey(x,z))?DECK:0)+.045;
+    const c='#ffe07a', pulse=.65+.35*Math.sin(time*5);
+    for(const i of [-.49,.49]){
+      m.box([x+i,level,z],[.055,.025,.95],c);
+      m.box([x,level,z+i],[.95,.025,.055],c);
+    }
+    arrowMark(m,x,level+.03,z,0,.8*pulse,c);
+  }
   if (ui.hoverCan && !ui.held && ui.mode === 'hand') {
     const b = ui.hoverCan;
     ring(m, b.p[0], (deckAt(s, b.p[0], b.p[2])?.h || 0)+.02, b.p[2], .235, paint.gold)

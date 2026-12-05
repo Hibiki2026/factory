@@ -30,6 +30,8 @@ const ui = {
   mode: 'hand',
   dir: 0,
   beltType: 'straight',
+  erasePolicy: 'refund',
+  guideCell: null,
   placingMachine: false,
   hover: null,
   hoverCan: null,
@@ -51,6 +53,7 @@ function restore() {
       return false;
     state.belts.clear();
     state.beltDetails.clear();
+    state.beltStock=beltRules.restoreStock(d.beltStock);
     for (const row of d.belts) {
       if (!Array.isArray(row))
         continue;
@@ -112,6 +115,7 @@ function save() {
         skin,
         route: beltRoute
       })),
+      beltStock: state.beltStock,
       press: state.press,
       plates: state.plates,
       orders: state.orders,
@@ -210,11 +214,16 @@ function factoryEvent(kind) {
 }
 function updateHint() {
   const hasItem = state.slots[ui.selected];
-  $('#hint').textContent = ui.mode === 'build' ? beltRules.types[ui.beltType].name+' '+beltRules.types[ui.beltType].cost+' C · 床をタップ': ui.mode === 'erase' ? '撤去する設備・ベルトをタップ': hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
+  $('#hint').textContent = ui.mode === 'build' ? beltRules.types[ui.beltType].name+' '+beltRules.types[ui.beltType].cost+' C · 床をタップ': ui.mode === 'erase' ? (ui.erasePolicy==='recover'?'回収：設備を持ち物に戻す':'撤去：購入額を返金する'): hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
 }
 function refreshWallet() {
   const price = prices[state.slots.length-1], btn = $('#expand');
   $('#coins').textContent = state.coins;
+  const held=$('#heldCount');
+  if(held)held.textContent='手持ち缶 '+state.slots.filter(Boolean).length+'/'+state.slots.length;
+  if(typeof refreshInventoryBar==='function')refreshInventoryBar();
+  const n=beltRules.stockCount(state,ui.beltType);
+  $('#beltPrice').textContent=n?'所持 '+n+' ・設置無料':beltRules.types[ui.beltType].cost+' C';
   btn.hidden = price === undefined;
   if (price !== undefined) {
     $('#cost').textContent = price;
@@ -352,6 +361,8 @@ function mode(name) {
   ui.hoverCan = null;
   $('#buildopts').hidden = name !== 'build';
   $('#beltPicker').hidden = name !== 'build';
+  $('#eraseopts').hidden = name !== 'erase';
+  if(name!=='build')ui.guideCell=null;
   $('#rackButton').hidden = name !== 'hand';
   for (const b of document.querySelectorAll('[data-mode]')) {
     const on = b.dataset.mode === name;
@@ -366,7 +377,8 @@ function updateDirection() {
   if(ui.placingMachine) {$('#direction').textContent=dirs[ui.dir]+'向き';return;}
   const ports=beltRules.ports(ui.beltType,ui.dir);
   $('#direction').textContent=ports.ins.map(d=>dirs[d]).join('・')+' → '+ports.outs.map(d=>dirs[d]).join('・');
-  $('#beltPrice').textContent=beltRules.types[ui.beltType].cost+' C';
+  const n=beltRules.stockCount(state,ui.beltType);
+  $('#beltPrice').textContent=n?'所持 '+n+' ・設置無料':beltRules.types[ui.beltType].cost+' C';
 }
 const beltSelect=$('#beltType');
 for(const [id,a] of Object.entries(beltRules.types)){
@@ -375,7 +387,22 @@ for(const [id,a] of Object.entries(beltRules.types)){
   beltSelect.append(opt);
 }
 beltSelect.value=ui.beltType;
-beltSelect.onchange=()=>{if(beltRules.valid(beltSelect.value)){ui.beltType=beltSelect.value;updateDirection();updateHint();}};
+beltSelect.onchange=()=>{if(beltRules.valid(beltSelect.value)){ui.beltType=beltSelect.value;ui.guideCell=null;updateDirection();updateHint();}};
+$('#buyBelt').onclick=()=>{
+  const t=ui.beltType,price=beltRules.types[t].cost;
+  if(beltRules.buy(state,t,1)){notice(beltRules.types[t].name+' を1個購入 −'+price+' C');refreshWallet();save();}
+  else notice('購入できない。コインまたは持ち物の上限を確認');
+};
+for(const b of document.querySelectorAll('[data-erase]')){
+  b.onclick=()=>{
+    ui.erasePolicy=b.dataset.erase==='recover'?'recover':'refund';
+    for(const a of document.querySelectorAll('[data-erase]')){
+      a.classList.toggle('sel',a.dataset.erase===ui.erasePolicy);
+      a.setAttribute('aria-pressed',String(a.dataset.erase===ui.erasePolicy));
+    }
+    updateHint();
+  };
+}
 function rotate() {
   ui.dir = (ui.dir+1)%4;
   updateDirection();
@@ -394,11 +421,13 @@ function editCell(cell) {
   }
   const k = cellKey(x, z);
   if (ui.mode === 'build') {
-    const existed=state.belts.has(k), old=beltRules.info(state,k).type;
+    const existed=state.belts.has(k), old=beltRules.info(state,k).type, hadStock=beltRules.stockCount(state,ui.beltType);
     const cost=beltRules.place(state,k,ui.dir,ui.beltType);
     if(cost===null){notice('あと '+Math.max(0,beltRules.quote(state,k,ui.beltType)-state.coins)+' C 必要');return;}
     if(cost>0)notice(beltRules.types[ui.beltType].name+' を設置 −'+cost+' C');
     else if(existed&&old===ui.beltType)notice('向きを変更（無料）');
+    else if(cost<0)notice(beltRules.types[ui.beltType].name+' に交換 · ＋'+(-cost)+' C返金');
+    else if(hadStock)notice(beltRules.types[ui.beltType].name+' を持ち物から設置（無料）');
     else notice(beltRules.types[ui.beltType].name+' に交換');
     for (const b of state.cans) {
       if (Math.abs(b.p[0]-x)<.50 && Math.abs(b.p[2]-z)<.48 && b.p[1]<DECK+R)
@@ -406,11 +435,19 @@ function editCell(cell) {
     }
     ping(290, .105, .038, 'triangle', 110)
   } else {
-    const refund=beltRules.remove(state,k);
-    if(refund===null)return;
-    notice('ベルトを撤去'+(refund?' ＋'+refund+' C':''));
+    if(!state.belts.has(k))return;
+    const type=beltRules.info(state,k).type, name=beltRules.types[type].name;
+    if(ui.erasePolicy==='recover'){
+      if(beltRules.recover(state,k)===null){notice('持ち物が満杯');return;}
+      notice(name+' を持ち物へ回収 · ×'+beltRules.stockCount(state,type));
+    }else{
+      const refund=beltRules.remove(state,k);
+      if(refund===null)return;
+      notice(name+' を撤去 · '+(refund?'＋'+refund+' C 全額返金':'無料ベルトのため返金0 C'));
+    }
     ping(165, .13, .032)
   }
+  if(ui.guideCell&&ui.guideCell[0]===x&&ui.guideCell[1]===z)ui.guideCell=null;
   refreshWallet();
   renderer.setFixed(staticYard(state));
   dirty = true;

@@ -16,24 +16,56 @@ function createBeltRules(){
     if(!raw||!valid(raw.type))return {type:'straight',paid:0,next:0};
     return {type:raw.type,paid:Number.isInteger(raw.paid)?Math.max(0,Math.min(types[raw.type].cost,raw.paid)):0,next:raw.next===1?1:0};
   }
+  const LIMIT=999;
+  function restoreStock(raw){
+    const out={};
+    for(const t of Object.keys(types))if(Array.isArray(raw?.[t]))
+      out[t]=raw[t].slice(0,LIMIT).filter(n=>Number.isInteger(n)&&n>=0&&n<=types[t].cost);
+    return out;
+  }
+  function bag(s,t){
+    if(!s.beltStock)s.beltStock={};
+    if(!Array.isArray(s.beltStock[t]))s.beltStock[t]=[];
+    return s.beltStock[t];
+  }
+  function stockCount(s,t){return valid(t)?bag(s,t).length:0;}
+  function buy(s,t,n=1){
+    if(!valid(t)||!Number.isInteger(n)||n<1||n>99||stockCount(s,t)+n>LIMIT||s.coins<types[t].cost*n)return false;
+    s.coins-=types[t].cost*n;
+    for(let i=0;i<n;i++)bag(s,t).push(types[t].cost);
+    return true;
+  }
+  function sellStock(s,t){
+    if(!valid(t)||!stockCount(s,t))return null;
+    const paid=bag(s,t).shift();s.coins+=paid;return paid;
+  }
   function quote(s,key,type){
     if(!valid(type))return Infinity;
     const old=info(s,key);
     if(s.belts.has(key)&&old.type===type)return 0;
-    return Math.max(0,types[type].cost-(s.belts.has(key)?Math.floor(old.paid/2):0));
+    return (stockCount(s,type)?0:types[type].cost)-(s.belts.has(key)?old.paid:0);
   }
   function place(s,key,dir,type){
     if(!valid(type)||!Number.isInteger(dir)||dir<0||dir>3)return null;
     const cost=quote(s,key,type),exists=s.belts.has(key),old=info(s,key);
     if(s.coins<cost)return null;
+    if(exists&&old.type===type){s.belts.set(key,dir);return 0;}
+    const paid=stockCount(s,type)?bag(s,type).shift():types[type].cost;
     s.coins-=cost;s.belts.set(key,dir);
-    s.beltDetails.set(key,exists&&old.type===type?old:{type,paid:types[type].cost,next:0});
+    s.beltDetails.set(key,{type,paid,next:0});
     return cost;
   }
   function remove(s,key){
     if(!s.belts.has(key))return null;
-    const refund=Math.floor(info(s,key).paid/2);
+    const refund=info(s,key).paid;
     s.belts.delete(key);s.beltDetails.delete(key);s.coins+=refund;return refund;
+  }
+  function recover(s,key){
+    if(!s.belts.has(key))return null;
+    const old=info(s,key);
+    if(stockCount(s,old.type)>=LIMIT)return null;
+    bag(s,old.type).push(old.paid);
+    s.belts.delete(key);s.beltDetails.delete(key);return old.type;
   }
   function ports(type,d){
     const back=mod(d+2),left=mod(d-1),right=mod(d+1);
@@ -97,6 +129,6 @@ function createBeltRules(){
     if(len<.025)return dirs[route.exit];
     return [dx/len,dz/len];
   }
-  return {types,dirs,valid,info,normalize,quote,place,remove,ports,path,sample,nearest,enter,steer};
+  return {types,dirs,valid,info,normalize,restoreStock,stockCount,buy,sellStock,quote,place,remove,recover,ports,path,sample,nearest,enter,steer};
 }
 const beltRules=createBeltRules();

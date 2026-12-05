@@ -5,6 +5,7 @@ function emptyState() {
   return {
     belts: new Map([['-3,-1', 0], ['-2,-1', 0]]),
     beltDetails: new Map(),
+    beltStock: {},
     cans: [],
     plates: 0,
     orders: initOrders(null, 0),

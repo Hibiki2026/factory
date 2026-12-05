@@ -64,7 +64,7 @@ function createIndustryRules() {
   const int=(n,max=1e9)=>Number.isFinite(n)?Math.max(0,Math.min(max,Math.trunc(n))):0;
   const finite=(n,lo,hi,fallback=lo)=>Number.isFinite(n)?Math.max(lo,Math.min(hi,n)):fallback;
   const own=(o,k)=>typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k);
-  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,produced:{}}});
+  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,produced:{}}});
   function cleanCounts(raw,limit=1e9) {
     const out={};
     for(const k of Object.keys(items)) if(k!=='plate'&&int(raw?.[k],limit)) out[k]=int(raw[k],limit);
@@ -99,6 +99,11 @@ function createIndustryRules() {
       let buffer={};
       for(const k of Object.keys(cleanCounts(v.buffer,1000)))if(spec.recipes?.some(id=>Object.hasOwn(recipes[id].output,k)))buffer[k]=int(v.buffer[k],1000);
       m.machines.push({type:v.type,x:v.x,z:v.z,dir:int(v.dir,3),level:Math.max(1,int(v.level,5)),wear:finite(v.wear,0,100),recipe,job,buffer,auto:!!v.auto&&!!m.research.logistics,enabled:v.enabled!==false,priority:!!v.priority,bonus:!!v.bonus,work:finite(v.work,0,5),feed:finite(v.feed,0,10)});
+    }
+    for(const v of (Array.isArray(raw.spares)?raw.spares:[]).slice(0,120)){
+      if(!v||!own(machines,v.type))continue;
+      const clean=restore({version:1,machines:[{...v,x:0,z:0,job:null,buffer:{},work:0}],research:m.research}).machines[0];
+      if(clean)m.spares.push({...clean,placed:v.placed!==false});
     }
     const ids=new Set();
     for(const [key,max] of [['active',2],['offers',3]])for(const c of (Array.isArray(raw[key])?raw[key]:[]).slice(0,max)){
@@ -173,6 +178,44 @@ function createIndustryRules() {
   const repairCost=(m,v)=>Math.max(1,Math.ceil(v.wear*(machines[v.type].cost*.003+.025)*(m.research.maintenance?.55:1)));
   const upgradeCost=v=>Math.ceil(machines[v.type].cost*(.65+.4*v.level));
   const maxLevel=m=>m.research.precision?5:3;
+  const spareCount=(m,type)=>m.spares.filter(v=>v.type===type).length;
+  const machineRefund=v=>{
+    let total=machines[v.type].cost;
+    for(let level=1;level<v.level;level++)total+=upgradeCost({type:v.type,level});
+    return total;
+  };
+  const idle=v=>!v.job&&!Object.values(v.buffer||{}).some(Boolean)&&!v.work;
+  function buySpare(m,w,type){
+    if(!own(machines,type)||m.rep<machines[type].rep||m.spares.length>=120||w.coins<machines[type].cost)return false;
+    w.coins-=machines[type].cost;m.spares.push({...machine(m,type,0,0,0),placed:false});return true;
+  }
+  function sellSpare(m,w,type){
+    const index=m.spares.findIndex(v=>v.type===type);
+    if(index<0)return null;
+    const [v]=m.spares.splice(index,1),refund=machineRefund(v);w.coins+=refund;return refund;
+  }
+  function recoverMachine(m,v){
+    const index=m.machines.indexOf(v);
+    if(index<0||!idle(v)||m.spares.length>=120)return false;
+    m.machines.splice(index,1);m.spares.push({...v,placed:true});return true;
+  }
+  function sellMachine(m,w,v){
+    const index=m.machines.indexOf(v);
+    if(index<0||!idle(v))return null;
+    const refund=machineRefund(v);m.machines.splice(index,1);w.coins+=refund;return refund;
+  }
+  function installMachine(m,w,type,x,z,dir){
+    if(!own(machines,type)||!Number.isInteger(x)||!Number.isInteger(z)||Math.abs(x)>5||Math.abs(z)>3||(x===-4&&z===-1)||(x===1&&z===-1)||!Number.isInteger(dir)||dir<0||dir>3||m.machines.length>=60||m.machines.some(v=>v.x===x&&v.z===z))return null;
+    const index=m.spares.findIndex(v=>v.type===type);
+    let v,cost=0;
+    if(index>=0){[v]=m.spares.splice(index,1);}
+    else{
+      cost=machines[type].cost;if(m.rep<machines[type].rep||w.coins<cost)return null;
+      w.coins-=cost;v={...machine(m,type,x,z,dir),placed:false};
+    }
+    if(!v.placed)m.stats.built++;
+    v.x=x;v.z=z;v.dir=dir;delete v.placed;m.machines.push(v);return {v,cost};
+  }
   const price=(m,k)=>Math.max(1,Math.round(items[k].value*(1+.18*Math.sin(m.clock/80+Object.keys(items).indexOf(k)*2.3)-Math.min(.4,(m.sales[k]||0)*.012))));
   function sell(m,w,k,n){
     if(!own(items,k)||!Number.isInteger(n)||n<1||qty(m,w,k)<n)return false;
@@ -203,6 +246,6 @@ function createIndustryRules() {
     const c=m.active[i];if(qty(m,w,c.item)<c.qty)return false;
     add(m,w,c.item,-c.qty);const earned=c.reward+(m.clock-c.started<=c.duration?c.bonus:0);w.coins+=earned;m.rep+=c.rep;m.stats.contracts++;m.active.splice(i,1);return earned;
   }
-  return {items,recipes,machines,research,milestones,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,price,sell,offer,fill,accept,deliver};
+  return {items,recipes,machines,research,milestones,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,spareCount,machineRefund,idle,buySpare,sellSpare,recoverMachine,sellMachine,installMachine,price,sell,offer,fill,accept,deliver};
 }
 const industryRules = createIndustryRules();
