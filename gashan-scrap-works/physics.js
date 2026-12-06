@@ -3,7 +3,8 @@ const DIRECTIONS = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]], DECK = .43, R
 const WORLD_X=10,WORLD_Z=6,WORLD_W=2*WORLD_X+1,WORLD_D=2*WORLD_Z+1,MAX_MACHINES=180,MAX_SPARES=240;
 const PLATE_HALF=.035;
 const cellKey = (x, z) => x+','+z, cellAt = (x, z) => [Math.floor(x+.5), Math.floor(z+.5)];
-const PRESS_CYCLE=1.04;
+const PRESS_CYCLE=1.04, BASE_PROCESS_SECONDS=3;
+function modelRate(type){return typeof industryData==='undefined'||typeof industryRules==='undefined'?1:industryRules.rate(industryData,{type});}
 function isPressCell(s,x,z){
   return (x===PRESS[0]&&z===PRESS[1])||(typeof industryMachineAt==='function'&&industryMachineAt(s,x,z)?.type==='press');
 }
@@ -65,14 +66,16 @@ function createCan(s, p, lean = .23) {
   s.cans.push(can);
   return can
 }
-function pressExitDirection(x,z){return x>=WORLD_X?DIRECTIONS[2]:DIRECTIONS[0];}
-function createLoosePlate(s,p,v=[0,0,0],n=1){
-  const b={kind:'plate',id:++s.serial,p:p.slice(),v:v.slice(),w:[0,0,0],q:[0,0,0,1],skin:0,n};
+function pressExitDirection(x,z){const v=typeof industryMachineAt==='function'?industryMachineAt(null,x,z):null;return outputDirection(x,z,v?.dir??0);}
+function outputDirection(x,z,dir=0){const d=DIRECTIONS[dir]||DIRECTIONS[0];return Math.abs(x+d[0])<=WORLD_X&&Math.abs(z+d[2])<=WORLD_Z?d:DIRECTIONS[(dir+2)%4];}
+function createLoosePlate(s,p,v=[0,0,0],n=1,kind='plate'){
+  const b={kind,id:++s.serial,p:p.slice(),v:v.slice(),w:[0,0,0],q:[0,0,0,1],skin:0,n};
   s.loosePlates.push(b);return b;
 }
-function loosePlateCount(s){return s.loosePlates.reduce((a,b)=>a+b.n,0);}
+function loosePlateCount(s){return s.loosePlates.reduce((a,b)=>a+(b.kind==='plate'?b.n:0),0);}
 function collectLoosePlate(s,b){
   const i=s.loosePlates.indexOf(b);if(i<0)return 0;
+  if(b.kind!=='plate')return 0;
   s.loosePlates.splice(i,1);s.orders.stock+=b.n;return b.n;
 }
 function stepLoosePlates(s,dt,held,onEvent){
@@ -111,8 +114,8 @@ function stepLoosePlates(s,dt,held,onEvent){
       if(Math.abs(b.p[k])>limit){b.p[k]=clamp(b.p[k],-limit,limit);b.v[k]*=-.15;}
     }
     // Resting plates form count-preserving stacks. A moving plate or a held stack is never merged.
-    if(b.p[1]<PLATE_HALF+.012&&Math.hypot(...b.v)<.06){
-      const cell=cellKey(...cellAt(b.p[0],b.p[2])),other=settled.get(cell);
+    if((b.p[1]<PLATE_HALF+.012||onDeck&&!s.belts.has(key)&&Math.abs(b.p[1]-DECK-PLATE_HALF)<.015)&&Math.hypot(...b.v)<.06){
+      const cell=b.kind+':'+cellKey(...cellAt(b.p[0],b.p[2])),other=settled.get(cell);
       if(other){other.n+=b.n;b.n=0;onEvent('movePlate');}
       else settled.set(cell,b);
     }
@@ -128,7 +131,8 @@ function deckAt(s, x, z) {
     if (Math.abs(lateral)<.445)
       return {h: DECK, dir, cx, cz}
   }
-  if (isPressCell(s,cx,cz) && Math.abs(z-cz)<.46)
+  const station=typeof industryMachineAt==='function'?industryMachineAt(s,cx,cz):null;
+  if ((isPressCell(s,cx,cz)||station&&industryRules.machines[station.type]?.recipes) && Math.abs(z-cz)<.49)
     return {h: DECK, dir: [0, 0, 0], cx, cz};
   return null
 }
@@ -274,7 +278,7 @@ function physicalCan(s, b, dt) {
   }
 }
 function stepFactory(s, dt, held, onEvent) {
-  s.press=advancePress(s,s.press,dt,PRESS[0],PRESS[1],onEvent);
+  s.press=advancePress(s,s.press,dt*PRESS_CYCLE/BASE_PROCESS_SECONDS*modelRate('press'),PRESS[0],PRESS[1],onEvent);
   const free = s.cans.filter(b => b !== held);
   for (const b of free)
     physicalCan(s, b, dt);
@@ -284,7 +288,7 @@ function stepFactory(s, dt, held, onEvent) {
   if(!s.press)s.press=takePressCan(s,PRESS[0],PRESS[1],held,onEvent);
   stepLoosePlates(s,dt,held,onEvent);
   s.feed += dt;
-  if (s.feed >= (s.orders.counts[2] ? 1.45 : 2.5) && s.cans.length<MAX_CANS && !s.cans.some(b => Math.hypot(b.p[0]+3.31, b.p[2]+1)<.51)) {
+  if (s.feed >= BASE_PROCESS_SECONDS/modelRate('feeder')*(s.orders.counts[2]?1.45/2.5:1) && s.cans.length<MAX_CANS && !s.cans.some(b => Math.hypot(b.p[0]+3.31, b.p[2]+1)<.51)) {
     s.feed = 0;
     const b = createCan(s, [-3.33, .96, -1+(Math.random()-.5)*.13], .4+Math.random()*.85);
     b.v = [.36, -.18, (Math.random()-.5)*.08];

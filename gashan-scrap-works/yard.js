@@ -330,8 +330,19 @@ function liveYard(s, ui, time) {
   for(const b of s.loosePlates){
     const n=Math.min(5,b.n),[x,y,z]=b.p;
     for(let j=0;j<n;j++){
-      m.box([x,y+j*.044,z],[.40,.060,.31],j%2?paint.light:paint.metal);
-      m.box([x,y+.031+j*.044,z],[.34,.007,.25],'#c6d1cc');
+      const h=y+j*.044,col=industryRules.items[b.kind]?.color||paint.metal;
+      if(['gear','wire','motor','turbine'].includes(b.kind)){
+        m.tube([x,h-.029,z],[x,h+.029,z],b.kind==='wire'?.135:.17,col,12);
+        m.tube([x,h+.03,z],[x,h+.037,z],.060,paint.dark,10);
+      }else if(b.kind==='strip'){
+        m.box([x,h,z],[.36,.058,.145],col);m.box([x,h+.032,z],[.30,.008,.105],paint.light);
+      }else if(b.kind==='frame'){
+        for(const side of [-1,1]){m.box([x+side*.15,h,z],[.055,.06,.31],col);m.box([x,h,z+side*.125],[.3,.06,.055],col);}
+      }else{
+        m.box([x,h,z],[.38,.058,.30],col);
+        if(b.kind==='circuit')for(const side of [-1,1])m.box([x+side*.10,h+.037,z],[.10,.022,.14],paint.dark);
+        else m.box([x,h+.032,z],[.31,.007,.24],b.kind==='plate'?'#c6d1cc':col);
+      }
     }
     if(renderer.raster)contactShadow(m,b.p,deckAt(s,x,z)?.h||0,.22,.16,'#83918b');
   }

@@ -38,7 +38,8 @@ const ui = {
   held: null,
   drop: null,
   particles: [],
-  selected: 0
+  selected: 0,
+  selectedMaterial: null
 };
 const prices = [15, 35, 65, 100, 150], coinReward = 5;
 const state = emptyState(), keys = new Set(), stickInput = [0, 0];
@@ -96,7 +97,7 @@ function restore() {
     }
     for(const v of (Array.isArray(d.loosePlates)?d.loosePlates:[])){
       if(!finiteVec(v.p,3)||!finiteVec(v.v,3)||!Number.isSafeInteger(v.n)||v.n<1)continue;
-      const b=createLoosePlate(state,[clamp(v.p[0],-WORLD_X-.3,WORLD_X+.3),clamp(v.p[1],PLATE_HALF,10),clamp(v.p[2],-WORLD_Z-.3,WORLD_Z+.3)],v.v,v.n);
+      const b=createLoosePlate(state,[clamp(v.p[0],-WORLD_X-.3,WORLD_X+.3),clamp(v.p[1],PLATE_HALF,10),clamp(v.p[2],-WORLD_Z-.3,WORLD_Z+.3)],v.v,v.n,Object.hasOwn(industryRules.items,v.kind)?v.kind:'plate');
       const r=v.route,key=cellKey(...cellAt(b.p[0],b.p[2])),dir=state.belts.get(key),type=beltRules.info(state,key).type;
       if(r&&dir!==undefined&&r.key===key&&r.dir===dir&&r.type===type&&Number.isFinite(r.t)){
         const ports=beltRules.ports(type,dir);if(ports.ins.includes(r.entry)&&ports.outs.includes(r.exit))b.beltRoute={key,dir,type,entry:r.entry,exit:r.exit,t:clamp(r.t,0,1)};
@@ -117,7 +118,7 @@ function snapshot(s,industry,view,selected,sound,epoch){
       return [...k.split(',').map(Number),d,a.type,a.paid,a.next];
     }),
     cans:s.cans.map(({p,q,v,w,skin,beltRoute})=>({p,q,v,w,skin,route:beltRoute})),
-    loosePlates:s.loosePlates.map(b=>({p:b.p,v:b.v,n:b.n,route:b.beltRoute})),
+    loosePlates:s.loosePlates.map(b=>({kind:b.kind,p:b.p,v:b.v,n:b.n,route:b.beltRoute})),
     beltStock:s.beltStock,press:s.press,plates:s.plates,orders:s.orders,
     industry,view,coins:s.coins,slots:s.slots,selected,sound
   };
@@ -221,6 +222,7 @@ function factoryEvent(kind,x=PRESS[0],z=PRESS[1]) {
 }
 function updateHint() {
   const hasItem = state.slots.some(Boolean);
+  if(ui.mode==='hand'&&ui.selectedMaterial){$('#hint').textContent=industryRules.items[ui.selectedMaterial].name+'：床・ベルト・機械をタップして1個置く';return;}
   $('#hint').textContent = ui.mode === 'build' ? beltRules.types[ui.beltType].name+' '+beltRules.types[ui.beltType].cost+' C · 床をタップ': ui.mode === 'erase' ? (ui.erasePolicy==='recover'?'回収：設備を持ち物に戻す':'撤去：購入額を返金する'): hasItem ? '床かプレス台をタップして落とす': '板の在庫 '+state.orders.stock+' 枚'
 }
 function refreshWallet() {
@@ -250,15 +252,20 @@ function chooseSlot(index) {
   if (index<0 || index >= state.slots.length)
     return;
   mode('hand');
+  ui.selectedMaterial=null;
   ui.selected = index;
   refreshSlots();
   dirty = true
 }
 function collect(can) {
-  if(can.kind==='plate'){
-    const n=collectLoosePlate(state,can);
-    if(n){updateScore();refreshWallet();if(typeof changeStockButton==='function')changeStockButton();notice('アルミ板を'+n+'枚回収！');ping(780,.085,.024,'sine',1020);save();}
-    return;
+  if(can.kind&&Object.hasOwn(industryRules.items,can.kind)){
+    if(!state.loosePlates.includes(can))return;
+    const R=industryRules,m=industrySnapshot(),w={plate:state.orders.stock,coins:state.coins};
+    const n=Math.min(can.n,R.capacity(m,can.kind)-R.qty(m,w,can.kind));
+    if(n<=0){notice('倉庫が満杯');return;}
+    R.add(m,w,can.kind,n);state.orders.stock=w.plate;can.n-=n;
+    if(!can.n)state.loosePlates.splice(state.loosePlates.indexOf(can),1);
+    updateScore();refreshWallet();if(typeof changeStockButton==='function')changeStockButton();notice(R.items[can.kind].name+' ×'+n+' を回収！');ping(780,.085,.024,'sine',1020);save();return;
   }
   let index = state.slots[ui.selected] ? state.slots.indexOf(null): ui.selected;
   if (index<0) {
@@ -277,6 +284,14 @@ function collect(can) {
   save()
 }
 function placeStored(x, y) {
+  if(ui.selectedMaterial){
+    const id=ui.selectedMaterial,R=industryRules,m=industrySnapshot(),w={plate:state.orders.stock,coins:state.coins};
+    if(R.qty(m,w,id)<1){ui.selectedMaterial=null;refreshWallet();updateHint();return;}
+    const raised=camera.plane(x,y,DECK),p=deckAt(state,raised[0],raised[2])?raised:camera.plane(x,y,0);
+    if(Math.abs(p[0])>WORLD_X+.3||Math.abs(p[2])>WORLD_Z+.3||cellAt(p[0],p[2]).join(',')===SOURCE.join(','))return;
+    R.add(m,w,id,-1);state.orders.stock=w.plate;createLoosePlate(state,[p[0],p[1]+.6,p[2]],[0,0,0],1,id);
+    if(!R.qty(m,w,id))ui.selectedMaterial=null;updateScore();refreshWallet();updateHint();if(typeof changeStockButton==='function')changeStockButton();save();return;
+  }
   if(!state.slots[ui.selected])ui.selected=Math.max(0,state.slots.findIndex(Boolean));
   const item = state.slots[ui.selected];
   if (!item)
@@ -353,6 +368,7 @@ function cancelGesture() {
 function mode(name) {
   cancelGesture();
   ui.mode = name;
+  ui.selectedMaterial=null;
   updateHint();
   ui.hover = null;
   ui.hoverCan = null;
@@ -383,11 +399,6 @@ for(const [id,a] of Object.entries(beltRules.types)){
 }
 beltSelect.value=ui.beltType;
 beltSelect.onchange=()=>{if(beltRules.valid(beltSelect.value)){ui.beltType=beltSelect.value;updateDirection();updateHint();}};
-$('#buyBelt').onclick=()=>{
-  const t=ui.beltType,price=beltRules.types[t].cost;
-  if(beltRules.buy(state,t,1)){notice(beltRules.types[t].name+' を1個購入 −'+price+' C');refreshWallet();save();}
-  else notice('購入できない。コインまたは持ち物の上限を確認');
-};
 for(const b of document.querySelectorAll('[data-erase]')){
   b.onclick=()=>{
     ui.erasePolicy=b.dataset.erase==='recover'?'recover':'refund';
@@ -451,7 +462,7 @@ function editCell(cell) {
 function resetView() {
   camera.yaw = .39;
   camera.pitch = .78;
-  camera.zoom = 1;
+  camera.zoom = .55;
   camera.x = 0;
   camera.z = 0;
   resize()
@@ -663,8 +674,10 @@ function endGesture(e, cancel) {
   } else if (!cancel && !g.dragged) {
     if (g.build)
       editCell(cellFromPoint(e.clientX, e.clientY));
-    else if (g.look)
-      placeStored(e.clientX, e.clientY)
+    else if (g.look){
+      if(shopHit(e.clientX,e.clientY)&&industryOpenShop)industryOpenShop();
+      else placeStored(e.clientX,e.clientY);
+    }
   }
   gesture = null;
   if (cv.hasPointerCapture(e.pointerId))

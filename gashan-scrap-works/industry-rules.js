@@ -16,16 +16,16 @@ function createIndustryRules() {
   };
   const recipes = {
     cut: {name:'板を切断',input:{plate:1},output:{strip:2},seconds:3},
-    drill: {name:'穴開け加工',input:{strip:2},output:{drilled:1},seconds:4},
-    bend: {name:'フレーム成形',input:{plate:1,strip:1},output:{frame:1},seconds:4.5},
-    gear: {name:'ギア切削',input:{drilled:1,strip:1},output:{gear:2},seconds:6},
-    wire: {name:'コイル巻線',input:{strip:1},output:{wire:2},seconds:4},
-    coat: {name:'パネル塗装',input:{frame:1,plate:1},output:{panel:2},seconds:6},
-    circuit: {name:'基板の実装',input:{panel:1,wire:2},output:{circuit:1},seconds:7},
-    motor: {name:'モーター組立',input:{frame:1,gear:1,wire:2},output:{motor:1},seconds:9},
-    robot: {name:'ロボット組立',input:{motor:1,circuit:1,gear:2},output:{robot:1},seconds:13},
-    turbine: {name:'タービン組立',input:{motor:2,panel:2,circuit:1},output:{turbine:1},seconds:16},
-    core: {name:'制御ユニット統合',input:{robot:1,turbine:1,circuit:2},output:{core:1},seconds:22}
+    drill: {name:'穴開け加工',input:{strip:2},output:{drilled:1},seconds:3},
+    bend: {name:'フレーム成形',input:{plate:1,strip:1},output:{frame:1},seconds:3},
+    gear: {name:'ギア切削',input:{drilled:1,strip:1},output:{gear:2},seconds:3},
+    wire: {name:'コイル巻線',input:{strip:1},output:{wire:2},seconds:3},
+    coat: {name:'パネル塗装',input:{frame:1,plate:1},output:{panel:2},seconds:3},
+    circuit: {name:'基板の実装',input:{panel:1,wire:2},output:{circuit:1},seconds:3},
+    motor: {name:'モーター組立',input:{frame:1,gear:1,wire:2},output:{motor:1},seconds:3},
+    robot: {name:'ロボット組立',input:{motor:1,circuit:1,gear:2},output:{robot:1},seconds:3},
+    turbine: {name:'タービン組立',input:{motor:2,panel:2,circuit:1},output:{turbine:1},seconds:3},
+    core: {name:'制御ユニット統合',input:{robot:1,turbine:1,circuit:2},output:{core:1},seconds:3}
   };
   const machines = {
     press:{name:'プレス台',cost:40,rep:0,power:2,color:'#ef8c48',info:'空き缶を圧縮して5 Cを獲得。アルミ板は後ろの排出口から落ちるので拾って回収できる。'},
@@ -44,7 +44,7 @@ function createIndustryRules() {
     drone:{name:'回収ドローン基地',cost:110,rep:4,power:3,color:'#84b9cb',info:'床に落ちた缶を拾い、空いているプレスに搬送。'}
   };
   const research = {
-    logistics:{name:'自動搬送ネットワーク',cost:65,rep:0,info:'各加工機で材料投入と完成品回収を自動化できる。'},
+    logistics:{name:'自動搬送ネットワーク',cost:65,rep:0,info:'ベルトで不足する材料を倉庫から自動投入できる。完成品は実物で排出。'},
     precision:{name:'精密制御',cost:125,rep:5,info:'加工時間を15%短縮。設備のレベル上限を5に。'},
     maintenance:{name:'予防保全',cost:160,rep:8,info:'設備の摩耗を半減し、メンテナンス費を減らす。'},
     grid:{name:'スマート電力網',cost:180,rep:9,info:'基礎電力を9から17kWに増強。'},
@@ -64,7 +64,7 @@ function createIndustryRules() {
   const int=(n,max=1e9)=>Number.isFinite(n)?Math.max(0,Math.min(max,Math.trunc(n))):0;
   const finite=(n,lo,hi,fallback=lo)=>Number.isFinite(n)?Math.max(lo,Math.min(hi,n)):fallback;
   const own=(o,k)=>typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k);
-  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,calibrations:0,repairs:0,upgrades:0,produced:{},shipped:{}}});
+  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],levels:{},research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,calibrations:0,repairs:0,upgrades:0,produced:{},shipped:{}}});
   function cleanCounts(raw,limit=1e9) {
     const out={};
     for(const k of Object.keys(items)) if(k!=='plate'&&int(raw?.[k],limit)) out[k]=int(raw[k],limit);
@@ -87,6 +87,7 @@ function createIndustryRules() {
     for(const k of ['built','cycles','autoCycles','contracts','marketRevenue','calibrations','repairs','upgrades'])m.stats[k]=int(raw.stats?.[k]);
     m.stats.produced=cleanCounts(raw.stats?.produced);
     for(const id of Object.keys(items))m.stats.shipped[id]=int(raw.stats?.shipped?.[id]);
+    for(const type of Object.keys(machines))m.levels[type]=Math.max(1,int(raw.levels?.[type],5));
     const seen=new Set();
     for(const v of (Array.isArray(raw.machines)?raw.machines:[]).slice(0,180)){
       if(!v||!own(machines,v.type)||!Number.isInteger(v.x)||!Number.isInteger(v.z)||Math.abs(v.x)>10||Math.abs(v.z)>6||(v.x===-4&&v.z===-1)||(v.x===1&&v.z===-1))continue;
@@ -95,10 +96,12 @@ function createIndustryRules() {
       let job=null;
       if(spec.recipes?.includes(v.job?.recipe)){
         const r=recipes[v.job.recipe];
-        job={recipe:v.job.recipe,remaining:finite(v.job.remaining,0,60,r.seconds),duration:finite(v.job.duration,.1,60,r.seconds),bonus:!!v.job.bonus,auto:!!v.job.auto};
+        job={recipe:v.job.recipe,remaining:finite(v.job.remaining,0,60,r.seconds),duration:finite(v.job.duration,.1,60,r.seconds),bonus:!!v.job.bonus,auto:!!v.job.auto,physical:!!v.job.physical};
       }
       let buffer={};
       for(const k of Object.keys(cleanCounts(v.buffer,1000)))if(spec.recipes?.some(id=>Object.hasOwn(recipes[id].output,k)))buffer[k]=int(v.buffer[k],1000);
+      const staged={};
+      for(const [id,n] of Object.entries(recipes[recipe]?.input||{}))staged[id]=int(v.staged?.[id],n);
       let pressCycle=null;
       if(v.type==='press'){
         const c=v.pressCycle;
@@ -107,13 +110,15 @@ function createIndustryRules() {
         else if(Number.isFinite(v.work)&&v.work>0)
           pressCycle={time:Math.min(.47,Math.max(0,1.1-v.work)),skin:0,paid:false,emitted:false};
       }
-      m.machines.push({type:v.type,x:v.x,z:v.z,dir:int(v.dir,3),level:Math.max(1,int(v.level,5)),wear:finite(v.wear,0,100),recipe,job,buffer,auto:!!v.auto&&!!m.research.logistics,enabled:v.enabled!==false,priority:!!v.priority,bonus:!!v.bonus,pressCycle,work:v.type==='press'?(pressCycle?Math.max(.001,1.04-pressCycle.time):0):finite(v.work,0,5),feed:finite(v.feed,0,10)});
+      m.machines.push({type:v.type,x:v.x,z:v.z,dir:int(v.dir,3),level:Math.max(1,int(v.level,5)),wear:finite(v.wear,0,100),recipe,job,buffer,auto:!!v.auto&&!!m.research.logistics,enabled:v.enabled!==false,priority:!!v.priority,bonus:!!v.bonus,staged,physicalOutput:!!v.physicalOutput,outDelay:finite(v.outDelay,0,2),refund:Number.isFinite(v.refund)?Math.max(machines[v.type].cost,int(v.refund,100000)):legacyRefund(v),pressCycle,work:v.type==='press'?(pressCycle?Math.max(.001,1.04-pressCycle.time):0):finite(v.work,0,5),feed:finite(v.feed,0,10)});
     }
     for(const v of (Array.isArray(raw.spares)?raw.spares:[]).slice(0,240)){
       if(!v||!own(machines,v.type))continue;
-      const clean=restore({version:1,machines:[{...v,x:0,z:0,job:null,buffer:{},work:0,pressCycle:null}],research:m.research}).machines[0];
+      const clean=restore({version:1,machines:[{...v,x:0,z:0,job:null,buffer:{},staged:{},physicalOutput:false,work:0,pressCycle:null}],research:m.research,levels:raw.levels}).machines[0];
       if(clean)m.spares.push({...clean,placed:v.placed!==false});
     }
+    for(const v of [...m.machines,...m.spares])m.levels[v.type]=Math.max(m.levels[v.type]||1,v.level);
+    for(const v of [...m.machines,...m.spares])v.level=m.levels[v.type];
     const ids=new Set();
     for(const [key,max] of [['active',2],['offers',3]])for(const c of (Array.isArray(raw[key])?raw[key]:[]).slice(0,max)){
       const x=cleanContract(c,key==='active');if(x&&!ids.has(x.id)){ids.add(x.id);m[key].push(x);m.serial=Math.max(m.serial,x.id);}
@@ -127,9 +132,10 @@ function createIndustryRules() {
   const consume=(m,w,inputs)=>{for(const [k,n] of Object.entries(inputs))add(m,w,k,-n);};
   function machine(m,type,x,z,dir){
     const spec=machines[type];
-    return {type,x,z,dir,level:1,wear:0,recipe:spec.recipes?.[0]||null,job:null,buffer:{},auto:false,enabled:true,priority:false,bonus:false,pressCycle:null,work:0,feed:0};
+    return {type,x,z,dir,level:level(m,type),refund:spec.cost,staged:{},physicalOutput:false,outDelay:0,wear:0,recipe:spec.recipes?.[0]||null,job:null,buffer:{},auto:false,enabled:true,priority:false,bonus:false,pressCycle:null,work:0,feed:0};
   }
-  const rate=(m,v)=> (1+(v.level-1)*.25)*(m.research.precision?1/.85:1);
+  const level=(m,type)=>m.levels?.[type]||1;
+  const rate=(m,v)=> (1+(level(m,v.type)-1)*.25)*(m.research.precision?1/.85:1);
   const need=(v)=>machines[v.type].power?machines[v.type].power+Math.floor((v.level-1)/2):0;
   function power(m){
     const capacity=(m.research.grid?17:9)+m.machines.reduce((s,v)=>s+(v.type==='generator'&&v.enabled?14+7*(v.level-1):0),0);
@@ -142,22 +148,40 @@ function createIndustryRules() {
     }
     return {capacity,used,supplied,demand:m.machines.reduce((a,v)=>a+(v.enabled?need(v):0),0)};
   }
+  const stagedCount=v=>Object.values(v.staged||{}).reduce((a,b)=>a+b,0);
+  const remainingInputs=v=>Object.fromEntries(Object.entries(recipes[v.recipe]?.input||{}).map(([k,n])=>[k,Math.max(0,n-(v.staged?.[k]||0))]));
+  const canStart=(m,w,v)=>canPay(m,w,remainingInputs(v));
   function collect(m,w,v){
     const output=Object.entries(v.buffer);if(!output.length||!output.some(([,n])=>n>0))return false;
     if(output.some(([k,n])=>qty(m,w,k)+n>capacity(m,k)))return false;
     for(const [k,n] of output)add(m,w,k,n);
-    v.buffer={};return true;
+    v.buffer={};v.physicalOutput=false;return true;
   }
-  function start(m,w,v,automatic=false){
-    if(!v.enabled||v.wear>=100||v.job||Object.values(v.buffer).some(Boolean)||!own(recipes,v.recipe))return false;
-    if(!power(m).supplied.has(v))return false;
-    const r=recipes[v.recipe];
-    if(!canPay(m,w,r.input))return false;
-    consume(m,w,r.input);
-    const duration=r.seconds/rate(m,v);
-    v.job={recipe:v.recipe,remaining:duration,duration,bonus:v.bonus,auto:automatic};v.bonus=false;return true;
+  function ready(m,v){
+    return !!(v.enabled&&v.wear<100&&!v.job&&!Object.values(v.buffer).some(Boolean)&&own(recipes,v.recipe)&&power(m).supplied.has(v));
   }
-  function tick(m,w,dt){
+  function stage(m,v,item,n){
+    if(!ready(m,v)||!Number.isInteger(n)||n<1)return 0;
+    const need=remainingInputs(v)[item]||0,take=Math.min(n,need);
+    if(!take)return 0;
+    v.staged[item]=(v.staged[item]||0)+take;return take;
+  }
+  function returnStaged(m,w,v){
+    const a=Object.entries(v.staged||{}).filter(([,n])=>n>0);
+    if(!a.length||a.some(([k,n])=>qty(m,w,k)+n>capacity(m,k)))return false;
+    for(const [k,n] of a)add(m,w,k,n);v.staged={};return true;
+  }
+  function start(m,w,v,automatic=false,physical=false){
+    if(!ready(m,v))return false;
+    const remaining=remainingInputs(v);
+    if(physical&&Object.values(remaining).some(Boolean))return false;
+    if(!canPay(m,w,remaining))return false;
+    const viaBelt=physical||stagedCount(v)>0;
+    consume(m,w,remaining);v.staged={};
+    const duration=recipes[v.recipe].seconds/rate(m,v);
+    v.job={recipe:v.recipe,remaining:duration,duration,bonus:v.bonus,auto:automatic||viaBelt,physical:viaBelt};v.bonus=false;return true;
+  }
+  function tick(m,w,dt,hasOutput=()=>false){
     m.clock+=dt;
     for(const k of Object.keys(m.sales))m.sales[k]=Math.max(0,m.sales[k]-dt*.035);
     const p=power(m);let changes=false;
@@ -174,11 +198,10 @@ function createIndustryRules() {
           }
           v.wear=Math.min(100,v.wear+(1.7+(machines[v.type].power||0)*.18)*(m.research.maintenance?.5:1));
           m.stats.cycles++;if(j.auto)m.stats.autoCycles++;
-          v.job=null;changes=true;
+          v.physicalOutput=true;v.job=null;changes=true;
         }
       }
       if(v.auto&&m.research.logistics){
-        if(collect(m,w,v))changes=true;
         if(start(m,w,v,true))changes=true;
       }
     }
@@ -188,12 +211,28 @@ function createIndustryRules() {
   const upgradeCost=v=>Math.ceil(machines[v.type].cost*(.65+.4*v.level));
   const maxLevel=m=>m.research.precision?5:3;
   const spareCount=(m,type)=>m.spares.filter(v=>v.type===type).length;
-  const machineRefund=v=>{
+  const legacyRefund=v=>{
     let total=machines[v.type].cost;
-    for(let level=1;level<v.level;level++)total+=upgradeCost({type:v.type,level});
+    for(let lv=1;lv<Math.max(1,int(v.level,5));lv++)total+=upgradeCost({type:v.type,level:lv});
     return total;
   };
-  const idle=v=>!v.job&&!Object.values(v.buffer||{}).some(Boolean)&&!v.work;
+  const machineRefund=v=>v.refund??machines[v.type].cost;
+  const modelCost=(m,type)=>Math.ceil(machines[type].cost*(.8+.55*level(m,type)));
+  function upgradeModel(m,w,type){
+    if(!own(machines,type)||level(m,type)>=maxLevel(m))return false;
+    const cost=modelCost(m,type);if(w.coins<cost)return false;
+    const old=level(m,type);w.coins-=cost;m.levels[type]=old+1;
+    for(const v of [...m.machines,...m.spares]){
+      if(v.type!==type)continue;
+      v.level=m.levels[type];
+      if(v.job){
+        const duration=recipes[v.job.recipe].seconds/rate(m,v),fraction=Math.max(0,v.job.remaining/v.job.duration);
+        v.job.duration=duration;v.job.remaining=duration*fraction;
+      }
+    }
+    m.stats.upgrades++;return true;
+  }
+  const idle=v=>!v.job&&!Object.values(v.buffer||{}).some(Boolean)&&!v.work&&!stagedCount(v);
   function buySpare(m,w,type){
     if(!own(machines,type)||m.rep<machines[type].rep||m.spares.length>=240||w.coins<machines[type].cost)return false;
     w.coins-=machines[type].cost;m.spares.push({...machine(m,type,0,0,0),placed:false});return true;
@@ -223,7 +262,7 @@ function createIndustryRules() {
       w.coins-=cost;v={...machine(m,type,x,z,dir),placed:false};
     }
     if(!v.placed)m.stats.built++;
-    v.x=x;v.z=z;v.dir=dir;delete v.placed;m.machines.push(v);return {v,cost};
+    v.x=x;v.z=z;v.dir=dir;v.level=level(m,type);delete v.placed;m.machines.push(v);return {v,cost};
   }
   const price=(m,k)=>Math.max(1,Math.round(items[k].value*(1+.18*Math.sin(m.clock/80+Object.keys(items).indexOf(k)*2.3)-Math.min(.4,(m.sales[k]||0)*.012))));
   function sell(m,w,k,n){
@@ -255,6 +294,6 @@ function createIndustryRules() {
     const c=m.active[i];if(qty(m,w,c.item)<c.qty)return false;
     add(m,w,c.item,-c.qty);const earned=c.reward+(m.clock-c.started<=c.duration?c.bonus:0);w.coins+=earned;m.rep+=c.rep;m.stats.contracts++;m.stats.shipped[c.item]=(m.stats.shipped[c.item]||0)+c.qty;m.active.splice(i,1);return earned;
   }
-  return {items,recipes,machines,research,milestones,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,spareCount,machineRefund,idle,buySpare,sellSpare,recoverMachine,sellMachine,installMachine,price,sell,offer,fill,accept,deliver};
+  return {items,recipes,machines,research,milestones,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,level,modelCost,upgradeModel,stage,stagedCount,remainingInputs,canStart,returnStaged,ready,spareCount,machineRefund,idle,buySpare,sellSpare,recoverMachine,sellMachine,installMachine,price,sell,offer,fill,accept,deliver};
 }
 const industryRules = createIndustryRules();
