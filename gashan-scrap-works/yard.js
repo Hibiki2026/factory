@@ -56,36 +56,8 @@ function structure(m){
   for(const x of [-WORLD_X-.48,WORLD_X+.48])m.box([x,.008,0],[.045,.009,WORLD_D-.06],paint.gold);
   for(const z of [-WORLD_Z-.48,WORLD_Z+.48])m.box([0,.008,z],[WORLD_W-.05,.009,.045],paint.gold);
   for(let x=-WORLD_X;x<=WORLD_X;x++)m.box([x,-.11,WORLD_Z+.609],[.4,.11,.018],x%2?paint.gold:paint.dark);
-  const wall=-WORLD_Z-3.2,beamZ=-WORLD_Z-1;
-  m.box([0,1.65,wall],[WORLD_W+6,4,.28],'#719993');
-  m.box([0,.32,wall+.21],[WORLD_W+6,.95,.2],'#4f736f');
-  for(let j=-8;j<=8;j++){
-    const x=j*1.55;
-    m.box([x,2.38,wall+.17],[1.49,1.13,.11],j%3?'#abc9bb':'#bdd5c5');
-    for(const h of [1.80,2.37,2.96])m.box([x,h,wall+.26],[1.55,.065,.10],paint.steel);
-    m.box([x-.77,2.37,wall+.28],[.075,1.23,.12],paint.steel);
-    if(j%3===0)m.box([x,1.5,wall+.43],[.18,3.55,.22],paint.steel);
-  }
-  m.box([-3.6,.9,wall+.46],[2.73,2.18,.15],paint.dark);
-  for(let i=0;i<13;i++)m.box([-3.6,.02+i*.14,wall+.56],[2.55,.125,.08],'#6e8984');
-  m.box([-3.6,1.99,wall+.56],[2.89,.16,.26],paint.gold);
-  for(const x of [-WORLD_X-.9,WORLD_X+.9]){
-    m.box([x,1.08,beamZ],[.20,2.8,.25],paint.steel);
-    m.box([x,-.18,beamZ],[.49,.20,.48],paint.dark);
-    m.beam([x,1.65,beamZ],[x+(x<0?.73:-.73),2.42,beamZ],.12,.17,paint.steel);
-  }
-  m.box([0,2.48,beamZ],[WORLD_W+1,.28,.27],'#e6a34c');
-  for(const h of [2.32,2.62])m.box([0,h,beamZ],[WORLD_W+1.2,.07,.34],paint.gold);
-  m.box([-1.9,2.26,beamZ],[.52,.22,.37],paint.steel);
-  for(const x of [-2,-1.8])m.tube([x,1.27,beamZ],[x,2.18,beamZ],.014,paint.dark,5);
-  m.box([-1.9,1.23,beamZ],[.29,.15,.20],paint.orange);
-  for(const [a,b] of [[-WORLD_X-.5,-WORLD_X+3],[-1,3],[WORLD_X-3,WORLD_X+.5]]){
-    const z=-WORLD_Z-.57;
-    for(let i=0;i<5;i++){
-      const x=mix(a,b,i/4);m.box([x,.35,z],[.067,.70,.067],paint.gold);m.box([x,.035,z],[.12,.07,.14],paint.dark);
-    }
-    for(const h of [.35,.67])m.beam([a,h,z],[b,h,z],.048,.048,paint.gold);
-  }
+  // Open yard: keep floor edge markings and small scenery, with no walls,
+  // rails or overhead fixtures blocking the orbiting camera.
   for(let i=0;i<3;i++){
     const x=-WORLD_X+1+i*1.18,z=-WORLD_Z-1.85;
     pallet(m,x,z);bale(m,x,.22,z,.91);if(i!==1)bale(m,x,.56,z,.91);

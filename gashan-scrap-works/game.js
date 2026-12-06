@@ -43,6 +43,7 @@ const ui = {
 };
 const prices = [15, 35, 65, 100, 150], coinReward = 5;
 const state = emptyState(), keys = new Set(), stickInput = [0, 0];
+let pinch = null;
 let gesture = null, stickId = null, soundOn = true, osc = null, dirty = false, lastSave = 0, paused = false, toastTimer = 0, frame = 0, simTime = 0, prev = 0, acc = 0, saveOK = true;
 let resetEpoch='',resetting=false;
 function finiteVec(v, len, lim = 60) {
@@ -77,8 +78,9 @@ function restore() {
       ui.selected = clamp(Math.trunc(d.selected) || 0, 0, state.slots.length-1)
     }
     if (finiteVec(d.view, 3)) {
-      camera.x = clamp(d.view[0], -WORLD_X-.5, WORLD_X+.5);
-      camera.z = clamp(d.view[2], -WORLD_Z-.5, WORLD_Z+.5)
+      camera.x = d.view[0];
+      camera.z = d.view[2];
+      boundCamera()
     }
     for (const v of (Array.isArray(d.cans) ? d.cans: []).slice(0, MAX_CANS+prices.length+12)) {
       if (!finiteVec(v.p, 3) || !finiteVec(v.q, 4, 1.01) || !finiteVec(v.v, 3) || !finiteVec(v.w, 3))
@@ -378,9 +380,11 @@ function releaseHold(withVelocity = true) {
 }
 function cancelGesture() {
   releaseHold(false);
-  if (gesture && cv.hasPointerCapture?.(gesture.id))
-    cv.releasePointerCapture(gesture.id);
+  const captured = pinch ? [...pinch.keys()] : gesture ? [gesture.id] : [];
   gesture = null;
+  pinch = null;
+  for (const id of captured)
+    if (cv.hasPointerCapture(id)) cv.releasePointerCapture(id);
   cv.style.cursor = 'grab'
 }
 function mode(name) {
@@ -477,17 +481,37 @@ function editCell(cell) {
   dirty = true;
   save()
 }
+function boundCamera() {
+  // Let the frame extend beyond the floor edge, without losing sight of the lot
+  // at close zoom. This does not change the playable grid or object physics.
+  const margin = Math.min(3.1, 1.8/camera.zoom);
+  camera.x = clamp(camera.x, -WORLD_X-margin, WORLD_X+margin);
+  camera.z = clamp(camera.z, -WORLD_Z-margin, WORLD_Z+margin)
+}
 function resetView() {
+  cancelGesture();
   camera.yaw = .39;
   camera.pitch = .78;
   camera.zoom = .55;
   camera.x = 0;
   camera.z = 0;
+  dirty = true;
   resize()
 }
-function zoom(f) {
-  camera.zoom = clamp(camera.zoom*f, .35, 2.3);
-  resize()
+function panFloor(x0, y0, x1, y1, factor = 1) {
+  const anchor = camera.plane(x0, y0, 0);
+  if (factor !== 1) {
+    camera.zoom = clamp(camera.zoom*factor, .25, 3.4);
+    resize()
+  }
+  const next = camera.plane(x1, y1, 0);
+  camera.x += anchor[0]-next[0];
+  camera.z += anchor[2]-next[2];
+  boundCamera();
+  dirty = true
+}
+function zoom(f, x = camera.cx, y = camera.cy) {
+  panFloor(x, y, x, y, f)
 }
 $('#zoomIn').onclick = () => zoom(1.16);
 $('#zoomOut').onclick = () => zoom(1/1.16);
@@ -611,19 +635,53 @@ function setTarget(x, y, stamp) {
   } else g.velocity = [0, 0, 0];
   g.lastT = stamp
 }
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('auxclick', e => {
+  if (e.button === 1) e.preventDefault()
+});
+function twoFingerFrame() {
+  const [a, b] = pinch.values();
+  return [(a[0]+b[0])/2, (a[1]+b[1])/2, Math.max(10, Math.hypot(a[0]-b[0], a[1]-b[1]))]
+}
+function endPinch(e) {
+  if (!pinch?.delete(e.pointerId)) return false;
+  if (cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
+  if (!pinch.size) {
+    pinch = null;
+    cv.style.cursor = ui.mode === 'hand' ? 'grab' : 'crosshair'
+  }
+  return true
+}
 cv.addEventListener('pointerdown', e => {
-  if (paused || gesture || e.button !== 0)
-    return;
-  const x = e.clientX, y = e.clientY, b = ui.mode === 'hand' ? pickCan(x, y, e.pointerType): null;
+  if (paused || pinch) return;
+  const x = e.clientX, y = e.clientY, isTouch = e.pointerType === 'touch';
+  if (gesture) {
+    // Starting a second finger on the canvas turns an empty-floor drag into a
+    // pinch. Do not interrupt an item that is already held by the first finger.
+    if (isTouch && gesture.touch && !ui.held && gesture.id !== e.pointerId) {
+      cv.setPointerCapture(e.pointerId);
+      pinch = new Map([[gesture.id,[gesture.x,gesture.y]], [e.pointerId,[x,y]]]);
+      gesture = null;
+      ui.hover = null;
+      ui.hoverCan = null;
+      e.preventDefault()
+    }
+    return
+  }
+  const pan = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey));
+  if (!pan && e.button !== 0) return;
+  const b = !pan && ui.mode === 'hand' ? pickCan(x, y, e.pointerType) : null;
   cv.setPointerCapture(e.pointerId);
   gesture = {
     id: e.pointerId,
+    touch: isTouch,
+    pan,
     x,
     y,
     sx: x,
     sy: y,
-    look: ui.mode === 'hand' && !b,
-    build: ui.mode !== 'hand',
+    look: !pan && ui.mode === 'hand' && !b,
+    build: !pan && ui.mode !== 'hand',
     dragged: false,
     lastT: e.timeStamp,
     velocity: [0, 0, 0]
@@ -647,6 +705,16 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   const x = e.clientX, y = e.clientY, g = gesture;
+  if (pinch) {
+    if (pinch.has(e.pointerId) && pinch.size === 2) {
+      const [oldX, oldY, oldDistance] = twoFingerFrame();
+      pinch.set(e.pointerId, [x,y]);
+      const [nextX, nextY, nextDistance] = twoFingerFrame();
+      panFloor(oldX, oldY, nextX, nextY, nextDistance/oldDistance)
+    }
+    e.preventDefault();
+    return
+  }
   if (!g) {
     if (paused)
       return;
@@ -660,11 +728,15 @@ cv.addEventListener('pointermove', e => {
     return;
   if (Math.hypot(x-g.sx, y-g.sy)>5)
     g.dragged = true;
-  if (ui.held && g.dragged)
+  if (g.pan) {
+    panFloor(g.x, g.y, x, y);
+    ui.hover = null;
+    ui.hoverCan = null
+  } else if (ui.held && g.dragged)
     setTarget(x, y, e.timeStamp);
-  else if (g.look || (g.build && g.dragged)) {
+  else if ((g.look || g.build) && g.dragged) {
     camera.yaw -= (x-g.x)*.007;
-    camera.pitch = clamp(camera.pitch+(y-g.y)*.005, .42, 1.46);
+    camera.pitch = clamp(camera.pitch+(y-g.y)*.005, .25, 1.56);
     resize();
     ui.hover = null
   }
@@ -673,6 +745,7 @@ cv.addEventListener('pointermove', e => {
   e.preventDefault()
 });
 function endGesture(e, cancel) {
+  if (endPinch(e)) return;
   const g = gesture;
   if (!g || g.id !== e.pointerId)
     return;
@@ -708,7 +781,7 @@ function endGesture(e, cancel) {
 cv.onpointerup = e => endGesture(e, false);
 cv.onpointercancel = e => endGesture(e, true);
 cv.onlostpointercapture = e => {
-  if (gesture?.id === e.pointerId)
+  if (gesture?.id === e.pointerId || pinch?.has(e.pointerId))
     endGesture(e, true)
 };
 cv.onpointerleave = () => {
@@ -720,7 +793,7 @@ cv.onpointerleave = () => {
 cv.onwheel = e => {
   e.preventDefault();
   if (!paused && !ui.held)
-    zoom(Math.exp(-clamp(e.deltaY, -100, 100)*.0025))
+    zoom(Math.exp(-clamp(e.deltaY, -100, 100)*.0025), e.clientX, e.clientY)
 };
 const stick = $('#stick');
 function moveStick(e) {
@@ -797,8 +870,9 @@ function panCamera(dt) {
   if (length<.065)
     return;
   const speed = dt*3.1/(Math.max(1, length)*camera.zoom), dir = add(mul(camera.right, dx), mul(camera.forward, dz));
-  camera.x = clamp(camera.x+dir[0]*speed, -WORLD_X-.5, WORLD_X+.5);
-  camera.z = clamp(camera.z+dir[2]*speed, -WORLD_Z-.5, WORLD_Z+.5);
+  camera.x += dir[0]*speed;
+  camera.z += dir[2]*speed;
+  boundCamera();
   dirty = true
 }
 function updateTag(id, p) {
