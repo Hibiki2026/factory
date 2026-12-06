@@ -186,6 +186,23 @@ document.addEventListener('pointerdown', () => {
     osc.resume().catch (() => {
     })
 }, {passive: true});
+let gainSequence=0,lastGainSound=-1000;
+function gainFx(label,x=null,z=null,kind='product'){
+  const layer=$('#gainLayer');if(!layer)return;
+  while(layer.children.length>=14)layer.children[0].remove();
+  const el=document.createElement('span');el.className='gain-pop '+kind;el.textContent=label;
+  if(Number.isFinite(x)&&Number.isFinite(z)){
+    const p=camera.screen([x,.95,z]);
+    if(p[0]<0||p[0]>cv.clientWidth||p[1]<0||p[1]>cv.clientHeight)return;
+    el.style.left=p[0]+'px';el.style.top=p[1]+'px';
+  }else{el.style.left='78%';el.style.top='20%';}
+  el.style.setProperty('--gain-offset',((gainSequence++%3)-1)*15+'px');
+  layer.append(el);setTimeout(()=>el.remove(),1150);
+}
+function gainSound(){
+  const t=performance.now();if(t-lastGainSound<160)return;lastGainSound=t;
+  ping(620,.095,.018,'sine',860);ping(920,.16,.013,'triangle',1220);
+}
 function updateScore() {
   const book = state.orders;
   const total = book.counts.reduce((a,b) => a+b, 0);
@@ -202,6 +219,7 @@ function factoryEvent(kind,x=PRESS[0],z=PRESS[1]) {
   if (kind === 'plate') {
     // Plates become inventory only when physically picked up.
     state.coins += coinReward;
+    gainFx('+'+coinReward+' C',x,z,'coin');
     updateScore();
     refreshWallet();
     ping(135, .22, .085, 'triangle', 42);
@@ -214,7 +232,7 @@ function factoryEvent(kind,x=PRESS[0],z=PRESS[1]) {
         life: .28+Math.random()*.15,
         color: i%2 ? paint.gold: paint.light
       })
-  } else if(kind==='eject'){refreshWallet();}
+  } else if(kind==='eject'){gainFx('アルミ板 +1',x,z);refreshWallet();}
   else if (kind === 'press')
     ping(215, .10, .014);
   else if (kind === 'feed')
@@ -265,7 +283,7 @@ function collect(can) {
     if(n<=0){notice('倉庫が満杯');return;}
     R.add(m,w,can.kind,n);state.orders.stock=w.plate;can.n-=n;
     if(!can.n)state.loosePlates.splice(state.loosePlates.indexOf(can),1);
-    updateScore();refreshWallet();if(typeof changeStockButton==='function')changeStockButton();notice(R.items[can.kind].name+' ×'+n+' を回収！');ping(780,.085,.024,'sine',1020);save();return;
+    updateScore();refreshWallet();if(typeof changeStockButton==='function')changeStockButton();gainFx(R.items[can.kind].name+' ×'+n,can.p[0],can.p[2]);notice(R.items[can.kind].name+' ×'+n+' を回収！');ping(780,.085,.024,'sine',1020);save();return;
   }
   let index = state.slots[ui.selected] ? state.slots.indexOf(null): ui.selected;
   if (index<0) {

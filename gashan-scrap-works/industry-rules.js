@@ -64,7 +64,7 @@ function createIndustryRules() {
   const int=(n,max=1e9)=>Number.isFinite(n)?Math.max(0,Math.min(max,Math.trunc(n))):0;
   const finite=(n,lo,hi,fallback=lo)=>Number.isFinite(n)?Math.max(lo,Math.min(hi,n)):fallback;
   const own=(o,k)=>typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k);
-  const fresh=()=>({version:1,rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],levels:{},research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,calibrations:0,repairs:0,upgrades:0,produced:{},shipped:{}}});
+  const fresh=()=>({version:1,boostClaims:{},rep:0,clock:0,serial:0,stock:{},machines:[],spares:[],levels:{},research:{},offers:[],active:[],sales:{},claimed:{},stats:{built:0,cycles:0,autoCycles:0,contracts:0,marketRevenue:0,calibrations:0,repairs:0,upgrades:0,produced:{},shipped:{}}});
   function cleanCounts(raw,limit=1e9) {
     const out={};
     for(const k of Object.keys(items)) if(k!=='plate'&&int(raw?.[k],limit)) out[k]=int(raw[k],limit);
@@ -84,6 +84,7 @@ function createIndustryRules() {
     for(const k of Object.keys(items)) m.sales[k]=finite(raw.sales?.[k],0,50);
     for(const k of Object.keys(research))if(raw.research?.[k]===true)m.research[k]=true;
     for(const a of milestones)if(raw.claimed?.[a.id]===true)m.claimed[a.id]=true;
+    for(const a of boosts)if(raw.boostClaims?.[a.id]===true)m.boostClaims[a.id]=true;
     for(const k of ['built','cycles','autoCycles','contracts','marketRevenue','calibrations','repairs','upgrades'])m.stats[k]=int(raw.stats?.[k]);
     m.stats.produced=cleanCounts(raw.stats?.produced);
     for(const id of Object.keys(items))m.stats.shipped[id]=int(raw.stats?.shipped?.[id]);
@@ -271,6 +272,31 @@ function createIndustryRules() {
     m.sales[k]=Math.min(50,(m.sales[k]||0)+n);
     m.stats.marketRevenue+=earned;return earned;
   }
+  const boosts=[
+    {id:'plate1',title:'初めてのプレス',task:'アルミ板を1枚作る',target:1,reward:5,get:(m,s)=>s.plates},
+    {id:'plate3',title:'生産スタート',task:'アルミ板を3枚作る',target:3,reward:10,get:(m,s)=>s.plates},
+    {id:'cutterBuy',title:'最初の設備投資',task:'切断機を1台購入',target:1,reward:5,get:(m,s)=>m.machines.filter(v=>v.type==='cutter').length+m.spares.filter(v=>v.type==='cutter').length},
+    {id:'cutterPlace',title:'加工ライン始動',task:'切断機を1台設置',target:1,reward:10,get:(m,s)=>m.machines.filter(v=>v.type==='cutter').length},
+    {id:'strip2',title:'初めての部品生産',task:'切断材を2個作る',target:2,reward:15,get:(m,s)=>m.stats.produced.strip||0},
+    {id:'contract1',title:'最初の取引成立',task:'契約を1件納品',target:1,reward:20,get:(m,s)=>m.stats.contracts},
+    {id:'plate10',title:'量産への第一歩',task:'アルミ板を10枚作る',target:10,reward:15,get:(m,s)=>s.plates},
+    {id:'belt8',title:'搬送設備を拡充',task:'ベルトを合計8個保有',target:8,reward:12,get:(m,s)=>s.belts.size+Object.values(s.beltStock||{}).reduce((a,v)=>a+(Array.isArray(v)?v.length:0),0)},
+    {id:'auto5',title:'ラインが動き出す',task:'自動加工を5回完了',target:5,reward:20,get:(m,s)=>m.stats.autoCycles},
+    {id:'upgrade1',title:'性能向上',task:'機種を1回強化',target:1,reward:15,get:(m,s)=>m.stats.upgrades},
+    {id:'drilled3',title:'精密加工へ',task:'穴開け板を3個製造',target:3,reward:25,get:(m,s)=>m.stats.produced.drilled||0},
+    {id:'wire10',title:'巻線の量産',task:'巻線コイルを10個製造',target:10,reward:30,get:(m,s)=>m.stats.produced.wire||0},
+    {id:'gear10',title:'駆動部品工場',task:'精密ギアを10個製造',target:10,reward:35,get:(m,s)=>m.stats.produced.gear||0},
+    {id:'contract5',title:'安定した取引',task:'契約を5件納品',target:5,reward:40,get:(m,s)=>m.stats.contracts},
+    {id:'motor5',title:'モーター製造ライン',task:'電動モーターを5個製造',target:5,reward:70,get:(m,s)=>m.stats.produced.motor||0},
+    {id:'robot3',title:'大型製品ライン',task:'産業ロボットを3個製造',target:3,reward:110,get:(m,s)=>m.stats.produced.robot||0},
+    {id:'core1',title:'先端工場',task:'高性能制御ユニットを1個製造',target:1,reward:200,get:(m,s)=>m.stats.produced.core||0}
+  ];
+  function settleBoosts(m,s){
+    if(!m.boostClaims)m.boostClaims={};
+    const completed=boosts.filter(a=>!m.boostClaims[a.id]&&a.get(m,s)>=a.target);
+    for(const a of completed){m.boostClaims[a.id]=true;s.coins+=a.reward;}
+    return completed;
+  }
   function offer(m,slot=0){
     const available=['plate'];
     for(const v of m.machines){
@@ -279,7 +305,7 @@ function createIndustryRules() {
     }
     const id=++m.serial;
     const k=slot===0?'plate':available[1+(id+slot)%Math.max(1,available.length-1)]||'plate';
-    const n=k==='plate'?5+(id%4)*2:items[k].value>=150?1:items[k].value>=35?2+id%2:3+id%4;
+    const n=k==='plate'?(m.stats.contracts===0?3+(id%3):5+(id%4)*2):items[k].value>=150?1:items[k].value>=35?2+id%2:3+id%4;
     const reward=Math.round(items[k].value*n*1.6+12+Math.min(35,m.rep));
     return {id,item:k,qty:n,reward,rep:k==='plate'?2:items[k].value>=100?5:3,bonus:Math.max(5,Math.round(reward*.22)),duration:120+n*12+Math.min(240,items[k].value*2)};
   }
@@ -294,6 +320,6 @@ function createIndustryRules() {
     const c=m.active[i];if(qty(m,w,c.item)<c.qty)return false;
     add(m,w,c.item,-c.qty);const earned=c.reward+(m.clock-c.started<=c.duration?c.bonus:0);w.coins+=earned;m.rep+=c.rep;m.stats.contracts++;m.stats.shipped[c.item]=(m.stats.shipped[c.item]||0)+c.qty;m.active.splice(i,1);return earned;
   }
-  return {items,recipes,machines,research,milestones,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,level,modelCost,upgradeModel,stage,stagedCount,remainingInputs,canStart,returnStaged,ready,spareCount,machineRefund,idle,buySpare,sellSpare,recoverMachine,sellMachine,installMachine,price,sell,offer,fill,accept,deliver};
+  return {items,recipes,machines,research,milestones,boosts,settleBoosts,fresh,restore,qty,capacity,canPay,add,machine,rate,need,power,collect,start,tick,repairCost,upgradeCost,maxLevel,level,modelCost,upgradeModel,stage,stagedCount,remainingInputs,canStart,returnStaged,ready,spareCount,machineRefund,idle,buySpare,sellSpare,recoverMachine,sellMachine,installMachine,price,sell,offer,fill,accept,deliver};
 }
 const industryRules = createIndustryRules();

@@ -49,7 +49,20 @@ function industryStart(){
     quick();
   }
   function rebuild(){renderer.setFixed(staticYard(state));}
+  let boostTimer=0;
   function quick(){
+    const completed=R.settleBoosts(M,state);
+    if(completed.length){
+      const total=completed.reduce((a,b)=>a+b.reward,0),latest=completed[completed.length-1],toast=el('#boostToast');
+      toast.textContent=(completed.length>1?'目標 '+completed.length+'件達成':latest.title)+'  +'+total+' C';
+      toast.hidden=false;clearTimeout(boostTimer);boostTimer=setTimeout(()=>{toast.hidden=true;},2600);
+      dirty=true;refreshWallet();gainSound();save();
+    }
+    const next=R.boosts.find(a=>!M.boostClaims[a.id]);
+    el('#boostProgress').textContent=R.boosts.filter(a=>M.boostClaims[a.id]).length+' / '+R.boosts.length;
+    el('#boostTask').textContent=next?next.task:'全目標ボーナス達成';
+    el('#boostReward').textContent=next?'+'+next.reward+' C':'COMPLETE';
+    el('#boostTrack').style.width=(next?Math.min(100,Math.max(0,next.get(M,state)/next.target*100)):100)+'%';
     el('#industryRank').textContent=rank()+' ・ 評判 '+fmt(M.rep);
     const powerLabel=el('#industryPower');
     powerLabel.textContent='電力 '+supply.used+'/'+supply.capacity+' kW'+(supply.demand>supply.capacity?' ⚠':'');
@@ -340,7 +353,7 @@ function industryStart(){
     if(a==='goalFilter'){goalFilter=id;body.scrollTop=0;render();return;}
     if(a==='station'){selected=id;tab='stations';render();return;}
     if(a==='focusShop'){focusShop();return;}
-    if(a==='upgradeModel'){const w=wallet();if(R.upgradeModel(M,w,id)){sync(w);rebuild();persist(T[id].name+'全台が Lv.'+R.level(M,id)+' に強化！');}return;}
+    if(a==='upgradeModel'){const w=wallet();if(R.upgradeModel(M,w,id)){sync(w);gainFx(T[id].name+' Lv.'+R.level(M,id),null,null,'upgrade');gainSound();rebuild();persist(T[id].name+'全台が Lv.'+R.level(M,id)+' に強化！');}return;}
     if(a==='build'){beginBuild(id);return;}
     if(a==='selectBelt'){selectBelt(id);return;}
     if(a==='buyBelt'){
@@ -355,7 +368,7 @@ function industryStart(){
     }
     if(a==='buyMachine'){
       const w=wallet();
-      if(R.buySpare(M,w,id)){sync(w);persist(T[id].name+' を持ち物に購入');}
+      if(R.buySpare(M,w,id)){sync(w);gainFx(T[id].name+' +1',null,null,'upgrade');gainSound();persist(T[id].name+' を持ち物に購入');}
       else message('購入条件・コイン・持ち物の上限を確認してね。');
       return;
     }
@@ -371,7 +384,7 @@ function industryStart(){
     }
     if(a==='cancel'){const i=M.active.findIndex(c=>c.id===Number(id));if(i>=0){M.active.splice(i,1);persist('契約を取り消した。');}return;}
     if(a==='deliver'){
-      const w=wallet(),reward=R.deliver(M,w,Number(id));if(reward){sync(w);ping(760,.22,.04,'sine',1100);persist('契約納品完了！ ＋'+reward+' C・評判アップ');}return;
+      const w=wallet(),reward=R.deliver(M,w,Number(id));if(reward){sync(w);gainFx('納品 +'+reward+' C',null,null,'coin');gainSound();ping(760,.22,.04,'sine',1100);persist('契約納品完了！ ＋'+reward+' C・評判アップ');}return;
     }
     if(a==='sell'){
       const w=wallet(),earned=R.sell(M,w,id,Number(n));if(earned){sync(w);persist(I[id].name+'を販売 ＋'+earned+' C');}return;
@@ -517,6 +530,7 @@ function industryStart(){
       if(!out)continue;
       const d=outputDirection(v.x,v.z,v.dir),x=v.x+d[0]*.72,z=v.z+d[2]*.72;
       createLoosePlate(s,[x,DECK+.075,z],[d[0]*1.05,.08,d[2]*1.05],1,out);
+      gainFx(I[out].name+' +1',v.x,v.z);gainSound();
       if(--v.buffer[out]<=0)delete v.buffer[out];
       v.outDelay=.18;dirty=true;
       if(!buffered(v))v.physicalOutput=false;
@@ -872,7 +886,8 @@ function industryStart(){
     const current=nextGoal();
     const selected=all.filter(g=>goalFilter==='all'||(goalFilter==='todo'&&g.current<g.target&&M.rep>=g.unlock)||(goalFilter==='done'&&g.current>=g.target)||(goalFilter==='locked'&&g.current<g.target&&M.rep<g.unlock));
     const groups=[...new Set(selected.map(g=>g.group))];
-    return '<div class="ind-hero"><small>FACTORY GOALS / 目標一覧</small><h2>'+done+' / '+all.length+' 達成</h2><p>次のおすすめ：'+current.title+'</p><p>'+current.detail+'</p>'+bar(done/all.length*100)+'<p>目標は自由に選べる。設置場所の指定はないよ。所持数・設置数などの現在値を使う目標は、売却や回収で未達成に戻る場合がある。</p></div>'+
+    const boostList=block('達成ボーナス','各目標の報酬は一度だけ自動加算。設置場所の指定はない。','<div class="ind-cards">'+R.boosts.map(a=>{const done=!!M.boostClaims[a.id],n=a.get(M,state);return '<article class="ind-card"><div class="ind-line"><b>'+a.task+'</b>'+pill(done?'獲得済み':'+'+a.reward+' C',done?'good':'warn')+'</div>'+bar(n/a.target*100)+'<small>'+fmt(Math.min(n,a.target))+' / '+fmt(a.target)+'</small></article>';}).join('')+'</div>');
+    return boostList+'<div class="ind-hero"><small>FACTORY GOALS / 目標一覧</small><h2>'+done+' / '+all.length+' 達成</h2><p>次のおすすめ：'+current.title+'</p><p>'+current.detail+'</p>'+bar(done/all.length*100)+'<p>目標は自由に選べる。設置場所の指定はないよ。所持数・設置数などの現在値を使う目標は、売却や回収で未達成に戻る場合がある。</p></div>'+
     '<div class="ind-row">'+[['all','すべて'],['todo','挑戦できる'],['done','達成済み'],['locked','解放前']].map(([id,t])=>button(t,'goalFilter',id,false,goalFilter===id?'primary':'')).join('')+'</div>'+
     groups.map(group=>'<section class="goal-section"><h3>'+group+'</h3><div class="goal-grid">'+selected.filter(g=>g.group===group).map(g=>{
       const done=g.current>=g.target,locked=!done&&M.rep<g.unlock;
@@ -889,8 +904,13 @@ function industryStart(){
       return g;
     }
     if(M.rep<2){
-      if(!state.plates)return goal('アルミ板を1枚作ろう！','最初の資金を稼ぐ。空き缶1個 → アルミ板1枚・5 C。','つかむモードへ',handPress,[0,1,'生産数'],{steps:['「つかむ」を選び、床の空き缶をドラッグ。','プレス台の上で手を離す。','圧縮されると5 Cが入り、板が後ろに出る。'],why:'まず資金を稼いで設備やベルトを買えるようにする。',follow:'合計3枚作ったら、アルミ板の契約を受注する。'});
-      if(state.plates<3&&!M.active.length)return goal('アルミ板をあと'+(3-state.plates)+'枚作ろう！','合計3枚を目指す。あと'+(3-state.plates)*5+' Cの生産報酬。','つかむモードへ',handPress,[state.plates,3,'生産数'],{steps:['空き缶をプレス台へ運ぶ。','圧縮された板は後ろに出る。'],why:'最初の契約の材料と資金を準備する。',follow:'アルミ板の契約を受注して評判を上げる。'});
+      if(!state.plates)return goal('アルミ板を1枚作ろう！','最初の資金を稼ぐ。空き缶1個 → アルミ板1枚・5 C。','つかむモードへ',handPress,[0,1,'生産数'],{steps:['「つかむ」を選び、床の空き缶をドラッグ。','プレス台の上で手を離す。','圧縮されると5 Cが入り、板が後ろに出る。'],why:'まず資金を稼いで設備やベルトを買えるようにする。',follow:'合計3枚で切断機の購入資金がそろう。'});
+      if(state.plates<3&&!M.active.length)return goal('アルミ板をあと'+(3-state.plates)+'枚作ろう！','合計3枚を目指す。あと'+(3-state.plates)*5+' Cの生産報酬。','つかむモードへ',handPress,[state.plates,3,'生産数'],{steps:['空き缶をプレス台へ運ぶ。','圧縮された板は後ろに出る。'],why:'最初の契約の材料と資金を準備する。',follow:'切断機を購入し、切断材の生産を始める。'});
+      if(!M.stats.produced.strip){
+        const cutter=M.machines.find(v=>v.type==='cutter');
+        if(!cutter)return buildGoal('cutter');
+        return produceGoal('strip',2);
+      }
       const c=M.offers.find(c=>c.item==='plate');
       return c?contractGoal(c):orderGoal('アルミ板の契約を受注しよう！','契約画面からアルミ板の注文を選ぶ。');
     }
