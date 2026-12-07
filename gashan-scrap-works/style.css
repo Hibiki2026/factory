@@ -39,3 +39,29 @@
 .task #nextContext{font-size:10px;letter-spacing:.04em;color:#a5c1b4}.task #nextTitle{font-size:20px;line-height:1.28;color:#ffdfa0;margin:6px 0}.task #nextDetail{font-size:12px;line-height:1.5}.task #nextSteps{font-size:12px;line-height:1.55;padding-left:19px}.task #nextSteps li{margin:4px 0}.task #guideAction{font-size:13px;font-weight:850;min-height:40px;margin-top:6px}.task #guideDetails{font-size:10px;color:#b9d4c6;margin:7px 0}.task #guideDetails summary{cursor:pointer;padding:4px 0}.task #nextWhy,.task #nextFollow{font-size:11px}.task #boostBox{padding:6px 8px;background:#293b30;border-color:#67857670}.boost-head{font-size:9px}.boost-main{margin:3px 0}.boost-main b{font-size:11px}.task .boost-main strong{font-size:12px}.task #loosePlateNotice{font-size:10px;padding:5px;margin:6px 0;border:0;background:#624a292c}.task .legacyWork{margin:5px 0 0;padding-top:4px}.shop-attention{outline:3px solid #ffe3a0;box-shadow:0 0 0 5px #edc87460!important}.task #guideDetails[hidden]{display:none!important}
 @media(max-width:760px){.task{width:min(210px,calc(100vw - 115px));padding:8px;max-height:calc(100dvh - 180px)}.task #nextTitle{font-size:15px}.task #nextSteps,.task #nextDetail{font-size:10px;line-height:1.45}.task #nextSteps li{margin:3px 0}.task #guideAction{font-size:11px;min-height:32px}.task #boostBox{padding:4px}.task #guideDetails{margin:4px 0}}
 @media(max-height:450px){.task{top:54px;width:230px;max-height:calc(100dvh - 130px);padding:7px}.task #nextTitle{font-size:14px}.task #nextSteps{font-size:10px}.task #guideAction{min-height:28px}.task #nextDetail{font-size:10px}}
+
+/* Short readable instructions and calm, non-blocking guidance. */
+#guideWorld{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.guide-marker{position:absolute;width:0;height:0;pointer-events:none}
+.guide-marker[hidden]{display:none!important}
+.guide-marker i{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border-radius:50%;border:3px solid #ffdb74;box-shadow:0 0 0 2px #243028,0 0 15px #ffcf64aa;animation:guideHalo 1.8s ease-in-out infinite}
+.guide-marker.destination i{left:-23px;top:-23px;width:46px;height:46px;border-color:#a1f0bb;box-shadow:0 0 0 2px #243028,0 0 15px #99e7ac99}
+.guide-marker span{position:absolute;bottom:23px;left:0;transform:translateX(-50%);color:#fff1c7;background:#26382cf5;border:1px solid #ffdb74;border-radius:6px;padding:4px 7px;font:800 12px/1.3 system-ui;white-space:nowrap}
+.guide-marker.destination span{bottom:29px;border-color:#a1f0bb;color:#d8ffdf}
+.guide-lit{outline:3px solid #fff1a0!important;outline-offset:3px!important;box-shadow:0 0 0 5px #eec36955,0 0 16px #ffcc6480!important;animation:guideHalo 1.8s ease-in-out infinite!important;position:relative}
+.ind-label.guide-lit{position:absolute!important}
+#openIndustry.guide-lit{position:relative}
+@keyframes guideHalo{0%,100%{box-shadow:0 0 0 2px #ffd76855,0 0 7px #ffe29a55}50%{box-shadow:0 0 0 5px #ffd76833,0 0 16px #ffe29aaa}}
+.task{width:270px;padding:11px;max-height:calc(100dvh - 200px);overflow:auto}
+.task #nextTitle{font-size:19px;line-height:1.32;margin:5px 0 8px}
+#guideInstruction{color:#f0f7e9;font-size:14px;line-height:1.5;font-weight:800;padding:9px;background:#30493b;border-left:3px solid #f1ca81;border-radius:4px;overflow-wrap:anywhere}
+.task #nextDetail{font-size:11px;margin:6px 0;color:#bcd4c5}
+.task #nextPlan,.task #nextFlow{font-size:10px;padding:5px;margin:5px 0}
+.task #nextMaterials{margin:5px 0;gap:2px}
+.task #guideDetails{margin:4px 0}
+.task #guideAction[hidden]{display:none!important}
+#guideLightSwitch{display:block;margin:5px 0 0;padding:3px 5px;border:0;background:transparent;color:#bbd3c4;font-size:10px;text-align:left}
+.task #boostBox{margin-top:6px}.task #loosePlateNotice{font-size:10px}
+@media(max-width:760px){.task{width:min(212px,calc(100vw - 120px));padding:8px;max-height:calc(100dvh - 180px)}.task #nextTitle{font-size:15px}#guideInstruction{font-size:12px;padding:6px}.task #nextDetail{font-size:10px}.guide-marker span{font-size:10px;padding:3px 5px}}
+@media(max-height:450px){.task{width:215px;max-height:calc(100dvh - 130px)}.task #nextTitle{font-size:14px}#guideInstruction{font-size:11px;padding:5px}.task #nextDetail{margin:4px 0}.task #boostBox{margin-top:4px}}
+@media(prefers-reduced-motion:reduce){.guide-lit,.guide-marker i{animation:none!important}}

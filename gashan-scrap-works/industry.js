@@ -21,7 +21,7 @@ function industryStart(){
   const dialog=el('#industry'), body=el('#industryBody'), labels=el('#industryLabels');
   const flights=new Map();
   let tab='overview', selected='', buildType=null, tickCarry=0, labelAt=0, lastPanel=0, pointerDown=false, calibration=null, feedback='';
-  let supply=R.power(M),shopTarget='',shopSection='shop',shopReturn=null,showLocked=false,lastMarkup='';
+  let supply=R.power(M),shopTarget='',shopSection='shop',shopReturn=null,showLocked=false,lastMarkup='',activeGuide=null,litButton=null,guideLightEnabled=true;
   const k=v=>v.x+','+v.z;
   const find=id=>M.machines.find(v=>k(v)===id);
   const wallet=()=>({plate:state.orders.stock,coins:state.coins});
@@ -126,12 +126,12 @@ function industryStart(){
     shopSection=section;shopTarget=target;
     mode('hand');camera.x=WORLD_X;camera.z=SHOP_Z;camera.zoom=1.05;camera.yaw=.39;camera.pitch=.78;resize();
     notice('建物の「設備ショップ」をタップ'+(target&&T[target]?' → '+T[target].name:''));
-    el('#openIndustry').classList.add('shop-attention');
+    refreshGuideLights();
   }
   function restoreShopView(){
     if(!shopReturn)return;
     Object.assign(camera,shopReturn);shopReturn=null;resize();
-    el('#openIndustry').classList.remove('shop-attention');
+    refreshGuideLights();
   }
   function machineInfo(v,p=supply){
     if(!v.enabled)return ['停止','muted'];
@@ -313,8 +313,8 @@ function industryStart(){
     el('#industryWallet').textContent=price(state.coins)+' ・ 評判 '+M.rep;
     el('#industryFeedback').textContent=feedback;
     const view={overview,shop:shopPanel,belts:beltShop,flow:flowPanel,upgrades:upgradePanel,goals:goalList,build,stations,orders:contracts,inventory:inventoryPanel,stock,research:tech,milestones:achievements}[tab]||overview;
-    const markup=view();if(markup===lastMarkup&&body.innerHTML)return;
-    lastMarkup=markup;body.innerHTML=markup;body.scrollTop=scroll;
+    const markup=view();if(markup===lastMarkup&&body.innerHTML){refreshGuideLights();return;}
+    lastMarkup=markup;body.innerHTML=markup;body.scrollTop=scroll;refreshGuideLights();
     if(focus?.act){
       const next=[...body.querySelectorAll('[data-act]')].find(b=>b.dataset.act===focus.act&&b.dataset.id===focus.id&&b.dataset.n===focus.n);
       if(next&&!next.disabled)next.focus({preventScroll:true});
@@ -324,6 +324,7 @@ function industryStart(){
     if($('#bench').open)return;
     cancelGesture();keys.clear();resetStick();
     tab=section;selected=id||selected;calibration=null;feedback='';lastMarkup='';
+    scrollKey='';
     if(!dialog.open)dialog.showModal();
     body.scrollTop=0;render();
   }
@@ -346,13 +347,13 @@ function industryStart(){
     const t=T[id],held=R.spareCount(M,id);
     if(!t||owned()>=MAX_MACHINES||!held){notice('設備ショップで購入してから配置してね');return;}
     if(dialog.open)dialog.close();
-    restoreShopView();mode('build');buildType=id;ui.placingMachine=true;$('#beltPicker').hidden=true;updateDirection();updateHint();notice(t.name+'：空いている床をタップ'+(held?'（持ち物から無料）':''));
+    restoreShopView();mode('build');buildType=id;ui.placingMachine=true;$('#beltPicker').hidden=true;updateDirection();updateHint();notice(t.name+'：空いている床をタップ'+(held?'（持ち物から無料）':''));updateGuide();
   }
   function selectBelt(id){
     if(!beltRules.valid(id))return;
     if(dialog.open)dialog.close();
     restoreShopView();ui.beltType=id;$('#beltType').value=id;mode('build');
-    updateDirection();updateHint();
+    updateDirection();updateHint();updateGuide();
   }
   function action(b){
     const a=b.dataset.act,id=b.dataset.id,n=b.dataset.n,v=find(id);
@@ -459,9 +460,9 @@ function industryStart(){
   window.addEventListener('pointerup',()=>{pointerDown=false;});
   window.addEventListener('pointercancel',()=>{pointerDown=false;});
   el('#industryClose').onclick=()=>{dialog.close();restoreShopView();};
-  dialog.addEventListener('close',()=>{calibration=null;pointerDown=false;keys.clear();resetStick();save();});
+  dialog.addEventListener('close',()=>{calibration=null;pointerDown=false;keys.clear();resetStick();save();refreshGuideLights();});
   el('#industryBack').onclick=()=>open('shop');
-  industryOpenShop=()=>{const section=shopSection;shopSection='shop';el('#openIndustry').classList.remove('shop-attention');open(section);};
+  industryOpenShop=()=>{const section=shopSection;shopSection='shop';if(activeGuide?.kind==='shop'&&activeGuide.tab==='build')shopTarget=activeGuide.id||'';open(section);};
   el('#openIndustry').onclick=industryOpenShop;
   const originalMode=mode, originalEdit=editCell, originalHint=updateHint, originalCellFromPoint=cellFromPoint;
   mode=function(name){buildType=null;ui.placingMachine=false;originalMode(name);labels.classList.toggle('ind-noclick',name!=='hand');};
@@ -752,11 +753,48 @@ function industryStart(){
   el('#openInventory').onclick=()=>open('inventory');
   function handPress(){
     if(dialog.open)dialog.close();
-    mode('hand');notice('好きなプレス台に缶を入れると、アルミ板とコインが手に入る。');
+    mode('hand');notice('空き缶をプレス台に入れよう。');
+  }
+  function focusObjects(points){
+    if(!points.length)return;
+    const xs=points.map(p=>p[0]),zs=points.map(p=>p[2]);
+    const span=Math.max(3,Math.max(...xs)-Math.min(...xs),Math.max(...zs)-Math.min(...zs));
+    camera.x=(Math.min(...xs)+Math.max(...xs))/2;camera.z=(Math.min(...zs)+Math.max(...zs))/2;
+    camera.zoom=Math.max(.35,Math.min(1.35,7/span));
+    // Leave space for the goal card; do not prescribe any building location.
+    resize();
+    const task=el('.task')?.getBoundingClientRect?.();
+    if(task&&cv.clientWidth-task.right>100){
+      const available=cv.clientWidth-task.right-28;
+      const screen=points.map(p=>camera.screen(p)),width=Math.max(...screen.map(p=>p[0]))-Math.min(...screen.map(p=>p[0]));
+      if(width>available-30&&width>0){camera.zoom=Math.max(.35,camera.zoom*(available-30)/width);resize();}
+      const center=(task.right+cv.clientWidth)/2;
+      const projected=points.map(p=>camera.screen(p)[0]),shift=(center-(Math.min(...projected)+Math.max(...projected))/2)/camera.scale;
+      camera.x-=camera.right[0]*shift;camera.z-=camera.right[2]*shift;
+    }
+    resize();
+  }
+  function guidePress(){
+    handPress();
+    const can=nearestCan(),target=pressTarget(can);
+    focusObjects([can?.p,target?[target.x,DECK,target.z]:null].filter(Boolean));
+  }
+  function guidePickup(id){
+    handPress();const b=nearestLoose(id);if(b)focusObjects([b.p]);
+  }
+  function nearestLoose(id){
+    return state.loosePlates.filter(b=>b.kind===id&&b.n>0).sort((a,b)=>Math.hypot(a.p[0]-camera.x,a.p[2]-camera.z)-Math.hypot(b.p[0]-camera.x,b.p[2]-camera.z))[0];
+  }
+  function nearestCan(){
+    return state.cans.filter(b=>b.p[1]<1.4).sort((a,b)=>Math.hypot(a.p[0]-PRESS[0],a.p[2]-PRESS[1])-Math.hypot(b.p[0]-PRESS[0],b.p[2]-PRESS[1]))[0];
+  }
+  function pressTarget(b){
+    return getPressTarget(b||{p:[PRESS[0],DECK,PRESS[1]]});
   }
   const goal=(title,detail,label,run,progress=null,extra={})=>({title,detail,label,run,progress,...extra});
   const orderGoal=(title='契約を受注しよう！',detail='取引先の注文を選んで納品すると、コインと評判が増える。')=>goal(title,detail,'契約を開く',()=>open('orders'),null,{
-    steps:['工場経営 → 契約を開く。','作れそうな製品の「受注する」を押す。','必要数がそろったら「契約品を納品」。'],
+    guide:{kind:'dialog',tab:'orders',act:'accept'},short:'注文を選んで「受注する」。',
+    steps:['契約画面を開く。','作れそうな製品の「受注する」を押す。','必要数がそろったら納品。'],
     why:'評判を上げると、新しい設備・研究が解放される。'
   });
   function contractGoal(c,deliver=false){
@@ -764,20 +802,24 @@ function industryStart(){
     return goal(name+'を'+c.qty+unit+(deliver?'納品しよう！':'の契約を受注しよう！'),
       '必要 '+c.qty+unit+' ／ 在庫 '+have+unit+'。報酬 '+c.reward+' C・評判 +'+c.rep+'。',
       deliver?'納品画面へ':'契約画面へ',()=>open('orders'),[have,c.qty,'納品用在庫'],{
-        steps:deliver?['工場経営 → 契約を開く。','契約 #'+c.id+' の「契約品を納品」を押す。']:['工場経営 → 契約を開く。','契約 #'+c.id+'（'+name+' ×'+c.qty+'）の「受注する」を押す。','不足分を作って納品する。'],
+        guide:{kind:'dialog',tab:'orders',act:deliver?'deliver':'accept',id:String(c.id)},short:deliver?'光る「契約品を納品」を押す。':'光る「受注する」を押す。',
+        steps:deliver?['契約画面を開く。','契約 #'+c.id+' の「契約品を納品」を押す。']:['工場経営 → 契約を開く。','契約 #'+c.id+'（'+name+' ×'+c.qty+'）の「受注する」を押す。','不足分を作って納品する。'],
         why:'早期納品ならさらに '+c.bonus+' C。評判を上げて次の設備を解放しよう。'
       });
   }
   function plateGoal(n=1){
     const count=Math.max(1,n),have=qty('plate'),target=have+count,remaining=Math.max(0,count-loosePlateCount(state));
-    return goal('アルミ板を'+target+'枚そろえよう！','持ち物 '+have+'/'+target+'枚。'+(remaining?'新たに'+remaining+'枚の生産が必要。':'必要数はすでに生産済み。'),'工場で作業',handPress,[have,target,'材料の準備'],{
+    const collectOnly=!remaining&&loosePlateCount(state)>0;
+    return goal('アルミ板を'+target+'枚そろえよう！','持ち物 '+have+'/'+target+'枚。'+(remaining?' あと'+remaining+'枚作る。':' 生産済み。'),'作業場所を見る',collectOnly?()=>guidePickup('plate'):guidePress,[have,target,'材料の準備'],{
+      guide:collectOnly?{kind:'pickup',item:'plate'}:{kind:'press'},short:collectOnly?'銀色の板をタップして回収。':'空き缶をプレス台へドラッグ。',
       steps:remaining?['つかむモードで空き缶をプレス台にドラッグ。','手を離すと圧縮され、後ろからアルミ板が出る。','板をタップして持ち物に入れる。']:['アルミ板の在庫をそろえると、加工・納品を開始できる。'],
       why:'アルミ板はほとんどの部品の原料。新しく1枚作るごとに5 Cを獲得。'
     });
   }
   function earnGoal(cost,forName='設備'){
     const shortage=Math.max(0,cost-state.coins),count=Math.ceil(shortage/5);
-    return goal(forName+'の資金を集めよう！','必要 '+cost+' C ／ 所持 '+state.coins+' C ／ あと '+shortage+' C。','工場で作業',handPress,[state.coins,cost,'購入・作業資金'],{
+    return goal(forName+'の資金を集めよう！','必要 '+cost+' C ／ 所持 '+state.coins+' C ／ あと '+shortage+' C。','作業場所を見る',guidePress,[state.coins,cost,'購入・作業資金'],{
+      guide:{kind:'press'},short:'空き缶をプレス台に入れて稼ぐ。',
       steps:['空き缶をプレス台に入れてアルミ板を作る。','1枚につき5 C。生産だけならあと'+count+'枚が目安。','余った材料の販売や契約納品でも稼げる。'],
       why:'必要額に達すると、'+forName+'の購入・作業に進める。'
     });
@@ -790,7 +832,8 @@ function industryStart(){
     const use=t.info||t.recipes.map(rid=>names(R.recipes[rid].input)+' → '+names(R.recipes[rid].output)).join(' ／ ');
     const available=supply.capacity-supply.used;
     const powerNote=t.power>available?' 設置後に電力が不足する可能性あり。補助発電機や停止設定で調整。':'';
-    return goal(t.name+'を1台'+(held?'設置しよう！':'買おう！'),held?'持ち物に'+held+'台ある。設置無料。':'価格 '+t.cost+' C ／ 所持 '+state.coins+' C。必要電力 '+t.power+' kW。'+powerNote,held?'設置する':'ショップの場所を見る',held?()=>beginBuild(id):()=>focusShop('build',id),held?null:[state.coins,t.cost,'購入資金'],{
+    return goal(t.name+'を1台'+(held?'設置しよう！':'買おう！'),held?'持ち物に'+held+'台ある。設置無料。':'価格 '+t.cost+' C ／ 所持 '+state.coins+' C。必要電力 '+t.power+' kW。'+powerNote,held?'設置する':'お店へ移動',held?()=>beginBuild(id):()=>focusShop('build',id),held?null:[state.coins,t.cost,'購入資金'],{
+      guide:held?{kind:'inventory',item:id,stockKind:'machine'}:{kind:'shop',tab:'build',act:'buyAndPlace',id},short:held?'持ち物の'+t.name+'を選ぶ。':'設備ショップで'+t.name+'を買う。',
       steps:held?['持ち物バーで'+t.name+'を選ぶ。','好きな空きマスをタップして設置。']:['右端の設備ショップをタップ。','「'+t.name+'」の購入して配置を押す。','好きな空きマスをタップ。'],
       why:use,
       follow:t.recipes?'緑の入口にベルトをつなぎ、黄色の出口から完成品を運ぶ。':id==='generator'?'電力容量が14 kW増え、ほかの設備を動かせる。':'自由なベルトラインにつなげて稼働させる。'
@@ -809,24 +852,24 @@ function industryStart(){
     const follow='次の目的：'+name+'を'+n+'個そろえる（現在 '+qty(id)+'個）。';
     const finished=producing.find(v=>v.buffer[id]);
     const flow=names(r.input)+' → '+T[type].name+' → '+names(r.output);
-    if(finished)return goal(name+'を'+n+'個そろえよう！','完成品を排出中。出口からアイテムが出てくる。','工場で作業',handPress,[qty(id),n,'必要な部品'],{flow,steps:['排出口にベルトをつなげば次の工程へ搬送できる。','納品・販売に使う場合は完成品をタップして回収。'],why:follow});
+    if(finished)return goal(name+'を'+n+'個そろえよう！','完成品を排出中。','作業場所を見る',()=>{handPress();focusObjects([[finished.x,DECK,finished.z]]);},[qty(id),n,'必要な部品'],{guide:{kind:'wait',station:k(finished)},short:'出口から完成品が出るまで待つ。',flow,steps:['排出口にベルトをつなげば次の工程へ搬送できる。','納品・販売に使う場合は完成品をタップして回収。'],why:follow});
     const loose=state.loosePlates.filter(b=>b.kind===id).reduce((a,b)=>a+b.n,0);
-    if(loose>=missing)return goal(name+'を'+n+'個そろえよう！','工場内に必要数の完成品がある。','工場で作業',handPress,[qty(id),n,'必要な部品'],{flow,steps:['完成品を次の機械へ運ぶか、契約用ならタップで倉庫に入れる。'],why:follow});
+    if(loose>=missing)return goal(name+'を'+n+'個そろえよう！','工場内に必要数の完成品がある。','作業場所を見る',()=>guidePickup(id),[qty(id),n,'必要な部品'],{guide:{kind:'pickup',item:id},short:'光る'+name+'をタップして回収。',flow,steps:['完成品を次の機械へ運ぶか、契約用ならタップで倉庫に入れる。'],why:follow});
     if(!producing.length){
       const switchable=M.machines.find(v=>v.type===type&&R.idle(v));
-      if(switchable)return goal(T[type].name+'の生産品目を切り替えよう！','「'+r.name+'」を選択。','設備を開く',()=>open('stations',k(switchable)),null,{steps:['設備名をタップ。','生産品目「'+r.name+'」を押す。'],why:follow});
+      if(switchable)return goal(T[type].name+'の生産品目を切り替えよう！','「'+r.name+'」を選択。','設備を開く',()=>open('stations',k(switchable)),null,{guide:{kind:'dialog',tab:'stations',station:k(switchable),act:'recipe',id:k(switchable),n:rid},short:'「'+r.name+'」を選ぶ。',steps:['設備名をタップ。','生産品目「'+r.name+'」を押す。'],why:follow});
       if(type){const g=buildGoal(type);return {...g,flow:g.flow||flow,follow:g.follow?g.follow+' '+follow:follow};}
       return orderGoal();
     }
     const v=producing.find(v=>!v.job&&!buffered(v)&&v.enabled&&supply.supplied.has(v)&&v.wear<100)||producing[0];
     const station=T[v.type].name;
-    if(v.job&&supply.supplied.has(v))return goal(name+'を加工中！','残り '+Math.ceil(v.job.remaining)+' 秒。','加工状況',()=>open('stations',k(v)),[v.job.duration-v.job.remaining,v.job.duration,'加工時間（秒）'],{steps:['加工が終わるまで次の材料を用意。','完成品は排出口から落ちる。次の工程にベルトで運ぶかタップで回収。'],why:follow});
-    if(!v.enabled)return goal(station+'を稼働させよう！','設備が停止している。','設備を開く',()=>open('stations',k(v)),null,{steps:['設備名をタップ。','「設備を稼働」を押す。'],why:follow});
+    if(v.job&&supply.supplied.has(v))return goal(name+'を加工中！','残り '+Math.ceil(v.job.remaining)+' 秒。','加工状況',()=>open('stations',k(v)),[v.job.duration-v.job.remaining,v.job.duration,'加工時間（秒）'],{guide:{kind:'wait',station:k(v)},short:'加工中。完成品が出るまで待つ。',steps:['加工が終わるまで次の材料を用意。','完成品は排出口から落ちる。次の工程にベルトで運ぶかタップで回収。'],why:follow});
+    if(!v.enabled)return goal(station+'を稼働させよう！','設備が停止している。','設備を開く',()=>open('stations',k(v)),null,{guide:{kind:'dialog',tab:'stations',station:k(v),act:'enabled',id:k(v)},short:'「設備を稼働」を押す。',steps:['設備名をタップ。','「設備を稼働」を押す。'],why:follow});
     if(!supply.supplied.has(v)){
       if(R.spareCount(M,'generator')||state.coins>=T.generator.cost)return {...buildGoal('generator'),follow:'電力を確保して'+station+'を稼働させる。'+follow};
-      return goal('電力不足を解消しよう！','使用 '+supply.used+'/'+supply.capacity+' kW。'+station+'に'+R.need(v)+' kW必要。','電力管理',()=>open('stations',k(v)),null,{steps:['不要な設備の「設備を停止」を押す。','または'+station+'の電力優先を「高」にする。','資金65 Cがあれば補助発電機も購入できる。'],why:follow});
+      return goal('電力不足を解消しよう！','使用 '+supply.used+'/'+supply.capacity+' kW。'+station+'に'+R.need(v)+' kW必要。','電力管理',()=>open('stations',k(v)),null,{guide:{kind:'dialog',tab:'stations',station:k(v),act:'priority',id:k(v)},short:'電力の優先度や稼働設備を調整。',steps:['不要な設備の「設備を停止」を押す。','または'+station+'の電力優先を「高」にする。','資金65 Cがあれば補助発電機も購入できる。'],why:follow});
     }
-    if(v.wear>=100)return state.coins<R.repairCost(M,v)?earnGoal(R.repairCost(M,v),station+'の修理'):goal(station+'を修理しよう！','摩耗100%。修理費 '+R.repairCost(M,v)+' C。','修理画面へ',()=>open('stations',k(v)),null,{steps:['設備名をタップ。','「修理」を押して摩耗を0%に戻す。'],why:follow});
+    if(v.wear>=100)return state.coins<R.repairCost(M,v)?earnGoal(R.repairCost(M,v),station+'の修理'):goal(station+'を修理しよう！','摩耗100%。修理費 '+R.repairCost(M,v)+' C。','修理画面へ',()=>open('stations',k(v)),null,{guide:{kind:'dialog',tab:'stations',station:k(v),act:'repair',id:k(v)},short:'光る「修理」を押す。',steps:['設備名をタップ。','「修理」を押して摩耗を0%に戻す。'],why:follow});
     const materials=Object.entries(r.input).map(([key,count])=>({name:I[key].name,have:(v.staged?.[key]||0)+qty(key),need:count,loose:state.loosePlates.filter(b=>b.kind===key).reduce((a,b)=>a+b.n,0)}));
     for(const [input,count] of Object.entries(R.remainingInputs(v))){
       const accessible=qty(input)+state.loosePlates.filter(b=>b.kind===input).reduce((a,b)=>a+b.n,0);
@@ -839,6 +882,7 @@ function industryStart(){
     const firstMissing=Object.entries(R.remainingInputs(v)).find(([key,n])=>n>0&&qty(key)<n);
     const instruction=warehouseReady?'「倉庫から投入して加工」を押す。':firstMissing?'工場にある'+I[firstMissing[0]].name+'を'+station+'までドラッグする。':'緑の入口へベルトで材料を運ぶ。';
     return goal(name+'をあと'+missing+'個作ろう！',station+'で1回'+per+'個生産。目安'+batches+'回、1回約'+(r.seconds/R.rate(M,v)).toFixed(1)+'秒。',warehouseReady?station+'を開く':'工場で材料を運ぶ',warehouseReady?()=>open('stations',k(v)):()=>{handPress();const b=firstMissing&&state.loosePlates.find(b=>b.kind===firstMissing[0]);camera.x=(v.x+(b?b.p[0]:v.x))/2;camera.z=(v.z+(b?b.p[2]:v.z))/2;camera.zoom=1.0;resize();},[qty(id),n,'必要な部品'],{
+      guide:warehouseReady?{kind:'dialog',tab:'stations',station:k(v),act:'start',id:k(v)}:{kind:'feed',station:k(v),item:firstMissing?.[0]},short:warehouseReady?'「倉庫から投入して加工」を押す。':firstMissing?I[firstMissing[0]].name+'を'+station+'へドラッグ。':'材料を機械の入口へ運ぶ。',
       flow,materials,steps:[instruction,'材料がそろうと自動加工（約'+(r.seconds/R.rate(M,v)).toFixed(1)+'秒）。','出口から出た完成品を回収するか、次の機械へ。'],
       why:'必要な部品をためて、契約や上位製品の組み立てに使う。'
     });
@@ -848,7 +892,7 @@ function industryStart(){
     const t=R.research[id];
     if(M.rep<t.rep)return orderGoal('評判を '+t.rep+' まで上げよう！',t.name+' の解放に必要な評判。');
     if(state.coins<t.cost)return earnGoal(t.cost,t.name);
-    return goal(t.name+'を研究しよう！','必要 '+t.cost+' C ／ 所持 '+state.coins+' C。','研究所へ',()=>open('research'),[state.coins,t.cost,'研究資金'],{steps:['工場経営 → 研究を開く。','「'+t.name+'」の「研究する」を押す。'],why:t.info});
+    return goal(t.name+'を研究しよう！','必要 '+t.cost+' C ／ 所持 '+state.coins+' C。','研究所へ',()=>open('research'),[state.coins,t.cost,'研究資金'],{guide:{kind:'dialog',tab:'research',act:'research',id},short:'光る「研究する」を押す。',steps:['研究画面を開く。','「'+t.name+'」の「研究する」を押す。'],why:t.info});
   }
   function buyMachineGoal(id,n){
     const t=T[id],current=M.machines.filter(v=>v.type===id).length+R.spareCount(M,id),count=Math.max(1,n-current);
@@ -938,8 +982,8 @@ function industryStart(){
       return g;
     }
     if(M.rep<2){
-      if(!state.plates)return goal('アルミ板を1枚作ろう！','最初の資金を稼ぐ。空き缶1個 → アルミ板1枚・5 C。','つかむモードへ',handPress,[0,1,'生産数'],{steps:['「つかむ」を選び、床の空き缶をドラッグ。','プレス台の上で手を離す。','圧縮されると5 Cが入り、板が後ろに出る。'],why:'まず資金を稼いで設備やベルトを買えるようにする。',follow:'合計3枚で切断機の購入資金がそろう。'});
-      if(state.plates<3&&!M.active.length)return goal('アルミ板をあと'+(3-state.plates)+'枚作ろう！','合計3枚を目指す。あと'+(3-state.plates)*5+' Cの生産報酬。','つかむモードへ',handPress,[state.plates,3,'生産数'],{steps:['空き缶をプレス台へ運ぶ。','圧縮された板は後ろに出る。'],why:'最初の契約の材料と資金を準備する。',follow:'切断機を購入し、切断材の生産を始める。'});
+      if(!state.plates)return goal('アルミ板を1枚作ろう！','最初の資金を稼ぐ。空き缶1個 → アルミ板1枚・5 C。','作業場所を見る',guidePress,[0,1,'生産数'],{guide:{kind:'press'},short:'空き缶をプレス台へドラッグ。',steps:['「つかむ」を選び、床の空き缶をドラッグ。','プレス台の上で手を離す。','圧縮されると5 Cが入り、板が後ろに出る。'],why:'まず資金を稼いで設備やベルトを買えるようにする。',follow:'合計3枚で切断機の購入資金がそろう。'});
+      if(state.plates<3&&!M.active.length)return goal('アルミ板をあと'+(3-state.plates)+'枚作ろう！','合計3枚を目指す。あと'+(3-state.plates)*5+' Cの生産報酬。','作業場所を見る',guidePress,[state.plates,3,'生産数'],{guide:{kind:'press'},short:'空き缶をプレス台へドラッグ。',steps:['空き缶をプレス台へ運ぶ。','圧縮された板は後ろに出る。'],why:'最初の契約の材料と資金を準備する。',follow:'切断機を購入し、切断材の生産を始める。'});
       if(!M.stats.produced.strip){
         const cutter=M.machines.find(v=>v.type==='cutter');
         if(!cutter)return buildGoal('cutter');
@@ -957,9 +1001,11 @@ function industryStart(){
     const pending=unlocks.find(([rep,id])=>M.rep>=rep&&!M.stats.produced[id]&&!qty(id));
     if(pending)return produceGoal(pending[1],1);
     const milestone=R.milestones.find(a=>!M.claimed[a.id]&&a.check(M));
-    if(milestone)return goal('実績報酬を受け取ろう！',milestone.name+' 達成！ ＋'+milestone.reward+' C','実績を開く',()=>open('milestones'),null,{steps:['工場経営 → 実績を開く。','「報酬を受け取る」を押す。'],why:'追加資金を設備や研究に投資できる。'});
-    if(M.research.logistics&&M.stats.cycles>=2&&!M.machines.some(v=>v.auto)&&M.machines.some(v=>T[v.type].recipes))
-      return goal('加工機1台を自動化しよう！','自動搬送ネットワークは研究済み。','稼働管理',()=>open('stations'),null,{steps:['加工機の名前をタップ。','「自動搬送」をONにする。','倉庫に必要な材料を用意する。'],why:'倉庫から不足材料を自動投入できる。完成品は排出口から出る。'});
+    if(milestone)return goal('実績報酬を受け取ろう！',milestone.name+' 達成！ ＋'+milestone.reward+' C','実績を開く',()=>open('milestones'),null,{guide:{kind:'dialog',tab:'milestones',act:'claim',id:milestone.id},short:'光る「報酬を受け取る」を押す。',steps:['実績画面を開く。','「報酬を受け取る」を押す。'],why:'追加資金を設備や研究に投資できる。'});
+    if(M.research.logistics&&M.stats.cycles>=2&&!M.machines.some(v=>v.auto)&&M.machines.some(v=>T[v.type].recipes)){
+      const station=M.machines.find(v=>T[v.type].recipes);
+      return goal('加工機1台を自動化しよう！','自動搬送ネットワークは研究済み。','設備を開く',()=>open('stations',k(station)),null,{guide:{kind:'dialog',tab:'stations',station:k(station),act:'auto',id:k(station)},short:'光る「OFF → ON」を押す。',steps:['加工機の名前をタップ。','「自動搬送」をONにする。','倉庫に必要な材料を用意する。'],why:'倉庫から不足材料を自動投入できる。完成品は排出口から出る。'});
+    }
     const nextTech=['warehouse','precision','maintenance','grid'].find(id=>!M.research[id]&&M.rep>=R.research[id].rep&&state.coins>=R.research[id].cost);
     if(nextTech)return researchGoal(nextTech);
     const c=M.offers.find(c=>qty(c.item)>=c.qty);
@@ -975,18 +1021,28 @@ function industryStart(){
     if(ui.mode==='build'){
       const title=buildType?T[buildType].name+'を設置しよう！':beltRules.types[ui.beltType].name+'ベルトを設置しよう！';
       const count=buildType?R.spareCount(M,buildType):beltRules.stockCount(state,ui.beltType);
-      if(count)g=goal(title,'所持 '+count+' 個・設置無料。回転ボタンで向きを変更。','設置を終了',()=>{mode('hand');updateGuide();},null,{steps:['好きな空きマスをタップ。','緑の表示なら設置できる。'],follow:'配置したら材料を流してみよう。'});
-      else if(!buildType)g=goal('ベルトを購入しよう！','選択中のベルトの所持数が0。設置済みベルトの回転は無料。','ショップの場所を見る',()=>focusShop('belts'),null,{steps:['設備ショップで必要な種類を購入。','持ち物バーから選択して自由に設置。']});
-    }else if(ui.mode==='erase')g=goal('撤去する設備を選ぶ','返金か回収を選び、撤去したい設備・ベルトをタップ。','撤去を終了',()=>{mode('hand');updateGuide();});
+      if(count)g=goal(title,'所持 '+count+' 個・設置無料。回転ボタンで向きを変更。','設置を終了',()=>{mode('hand');updateGuide();},null,{guide:{kind:'place'},short:'好きな空きマスをタップ。',steps:['好きな空きマスをタップ。','緑の表示なら設置できる。'],follow:'配置したら材料を流してみよう。'});
+      else if(!buildType)g=goal('ベルトを購入しよう！','選択中のベルトの所持数が0。設置済みベルトの回転は無料。','ショップの場所を見る',()=>focusShop('belts'),null,{guide:{kind:'shop',tab:'belts',act:'buyBelt',id:ui.beltType,n:'1'},short:'お店でベルトを購入。',steps:['設備ショップで必要な種類を購入。','持ち物バーから選択して自由に設置。']});
+    }else if(ui.mode==='erase')g=goal('撤去する設備を選ぶ','返金か回収を選び、撤去したい設備・ベルトをタップ。','撤去を終了',()=>{mode('hand');updateGuide();},null,{guide:{kind:'place'},short:'撤去する設備をタップ。'});
     const context=M.active.length?'受注中の契約を進めよう':M.rep<2?'ステップ1：最初の売上を作る':M.rep<7?'ステップ2：部品工場を作る':M.rep<12?'ステップ3：自動化・高度な加工':M.rep<20?'ステップ4：大型製品の生産':'ステップ5：先端工場を目指す';
-    const sig=JSON.stringify([context,g.title,g.detail,g.label,g.progress,g.steps,g.why,g.follow,g.plan,g.materials,g.flow]);guideHandler=g.run;
+    activeGuide=g.guide||{kind:'action'};
+    if(activeGuide.kind==='press'){
+      const can=nearestCan(),target=pressTarget(can);
+      if(state.slots.some(Boolean)&&!can)g.short='持ち物の空き缶を選び、プレス台をタップ。';
+      else if(!target)g.short='プレス中。次の缶を用意しよう。';
+      else if(!can)g.short='供給機から空き缶が出るまで待つ。';
+    }
+    const sig=JSON.stringify([context,g.title,g.detail,g.label,g.progress,g.steps,g.why,g.follow,g.plan,g.materials,g.flow,g.short,g.guide]);guideHandler=g.run;
+    refreshGuideLights();
     if(sig===guideSignature)return;
     guideSignature=sig;el('#nextContext').textContent=context;el('#nextTitle').textContent=g.title;el('#nextDetail').textContent=g.detail;el('#guideAction').textContent=g.label;
+    el('#guideInstruction').textContent=g.short||g.steps?.[0]||'次の操作へ進む。';
+    el('#guideAction').hidden=activeGuide.kind==='wait'||activeGuide.kind==='place';
     const steps=el('#nextSteps');steps.replaceChildren();
     for(const step of (g.steps||[])){const node=document.createElement('li');node.textContent=step;steps.append(node);}
     steps.hidden=!g.steps?.length;
     const why=el('#nextWhy');why.textContent=g.why?'目的：'+g.why:'';why.hidden=!g.why;
-    el('#guideDetails').hidden=!g.why&&!g.follow;
+    el('#guideDetails').hidden=!g.why&&!g.follow&&!g.steps?.length&&!g.flow;
     const follow=el('#nextFollow');follow.textContent=g.follow?'次：'+g.follow:'';follow.hidden=!g.follow;
     const plan=el('#nextPlan');plan.textContent=g.plan||'';plan.hidden=!g.plan;
     const materials=el('#nextMaterials');materials.replaceChildren();
@@ -996,11 +1052,94 @@ function industryStart(){
     const p=g.progress,wrap=el('#nextProgress');wrap.hidden=!p;
     if(p){el('#nextProgressFill').style.width=Math.min(100,Math.max(0,p[0]/Math.max(1,p[1])*100))+'%';el('#nextProgressText').textContent=p[2]+' '+fmt(Math.min(p[0],p[1]))+' / '+fmt(p[1]);}
   }
-  el('#guideAction').onclick=()=>guideHandler?.();
+  el('#guideAction').onclick=()=>{guideHandler?.();updateGuide();};
   el('#guideList').onclick=()=>{goalFilter='all';open('goals');};
   el('#guideFlow').onclick=()=>open('flow');
+  el('#guideLightSwitch').onclick=()=>{guideLightEnabled=!guideLightEnabled;el('#guideLightSwitch').setAttribute('aria-pressed',String(guideLightEnabled));el('#guideLightSwitch').textContent='光る案内：'+(guideLightEnabled?'ON':'OFF');refreshGuideLights();updateWorldGuide();};
+  // A single actionable highlight; physical guidance does not intercept pointer events.
+  let scrollKey='';
+  function setLit(node){
+    if(node===litButton)return;
+    litButton?.classList.remove('guide-lit');litButton=node||null;litButton?.classList.add('guide-lit');
+    if(!dialog.open){scrollKey='';return;}
+    if(node){
+      const key=[tab,node.dataset.act,node.dataset.id,node.dataset.n].join('|');
+      if(key!==scrollKey){scrollKey=key;node.scrollIntoView?.({block:'nearest',inline:'nearest'});}
+    }
+  }
+  function availableButton(act,id,n){
+    return [...body.querySelectorAll('button[data-act]')].find(b=>!b.disabled&&b.dataset.act===act&&(id===undefined||b.dataset.id===String(id))&&(n===undefined||b.dataset.n===String(n)));
+  }
+  function markerVisible(point){
+    const p=camera.screen(point),task=el('.task')?.getBoundingClientRect?.();
+    return p[0]>22&&p[0]<cv.clientWidth-22&&p[1]>55&&p[1]<cv.clientHeight-90&&!(task&&p[0]>task.left-12&&p[0]<task.right+12&&p[1]>task.top-12&&p[1]<task.bottom+12);
+  }
+  function refreshGuideLights(){
+    const g=activeGuide;if(!g||!guideLightEnabled||paused||$('#bench').open||$('#settingsDialog').open||calibration){setLit(null);return;}
+    if(dialog.open){
+      let target=null;
+      if(g.tab&&tab==='shop')target=availableButton('tab',g.tab);
+      else if(g.tab===tab){
+        if(tab==='stations'&&g.station&&selected!==g.station)target=availableButton('station',g.station);
+        else if(g.act)target=availableButton(g.act,g.id,g.n);
+      }
+      setLit(target);return;
+    }
+    if(g.kind==='shop'){
+      const visible=markerVisible([SHOP_X,2.2,SHOP_Z]);
+      setLit(visible?el('#openIndustry'):el('#guideAction'));return;
+    }
+    if(g.kind==='inventory'){
+      setLit([...el('#stockChips').querySelectorAll('button')].find(b=>b.dataset.kind===g.stockKind&&b.dataset.id===g.item)||el('#guideAction'));return;
+    }
+    if(g.kind==='dialog'&&g.station){
+      const v=find(g.station);
+      const node=[...labels.children].find(b=>b.dataset.id===g.station);
+      setLit(v&&node&&markerVisible([v.x,1.34,v.z])?node:el('#guideAction'));return;
+    }
+    if(g.kind==='dialog'||g.kind==='action'){setLit(el('#guideAction'));return;}
+    if(g.kind==='press'&&!ui.held&&state.slots.some(Boolean)&&!nearestCan()){
+      setLit([...el('#stockChips').querySelectorAll('button')].find(b=>b.dataset.kind==='can'));return;
+    }
+    if(['press','pickup','feed'].includes(g.kind)){
+      const b=g.kind==='press'?nearestCan():nearestLoose(g.item);
+      const v=g.kind==='feed'?find(g.station):g.kind==='press'?pressTarget(b):null;
+      const visible=!!(b&&markerVisible(b.p))&&(!v||markerVisible([v.x,DECK+.25,v.z]));
+      setLit(visible||ui.held?null:el('#guideAction'));return;
+    }
+    setLit(null);
+  }
+  function showWorldMarker(id,point,label){
+    const node=el(id);if(!point||!markerVisible(point)){node.hidden=true;return;}
+    const p=camera.screen(point);node.hidden=false;node.style.left=p[0]+'px';node.style.top=p[1]+'px';
+    const text=node.querySelector('span');if(text&&text.textContent!==label)text.textContent=label;
+  }
+  function updateWorldGuide(){
+    const g=activeGuide,blocked=!g||!guideLightEnabled||paused||dialog.open||$('#bench').open||$('#settingsDialog').open||ui.mode!=='hand';
+    let source=null,dest=null,sourceLabel='',destLabel='';
+    if(!blocked){
+      if(g.kind==='press'){
+        const can=ui.held&&!ui.held.kind?ui.held:nearestCan();
+        const target=pressTarget(can);
+        if(target){dest=[target.x,DECK+.27,target.z];destLabel='ここに入れる';}
+        if(can&&!ui.held){source=can.p;sourceLabel='空き缶をつかむ';}
+      }else if(g.kind==='pickup'){
+        const b=nearestLoose(g.item);if(b&&!ui.held){source=b.p;sourceLabel='タップで回収';}
+      }else if(g.kind==='feed'){
+        const v=find(g.station),b=nearestLoose(g.item);
+        if(v){dest=[v.x,DECK+.27,v.z];destLabel=T[v.type].name+'へ';}
+        if(b&&!ui.held){source=b.p;sourceLabel=I[g.item].name+'を運ぶ';}
+      }else if(g.kind==='wait'){
+        const v=find(g.station);if(v){dest=[v.x,DECK+.35,v.z];destLabel='加工・排出中';}
+      }
+    }
+    showWorldMarker('#guideSource',source,sourceLabel);showWorldMarker('#guideDestination',dest,destLabel);
+    if(!dialog.open)refreshGuideLights();
+  }
+  let lastWorldGuide=-100;
   function panelLoop(now){
     updateLabels(now);
+    if(now-lastWorldGuide>=80){lastWorldGuide=now;updateWorldGuide();}
     if(now-lastPanel>700){
       lastPanel=now;quick();
       if(dialog.open&&!calibration&&!pointerDown)render();
