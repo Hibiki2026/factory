@@ -44,6 +44,8 @@ const ui = {
 const prices = [15, 35, 65, 100, 150], coinReward = 5;
 const state = emptyState(), keys = new Set(), stickInput = [0, 0];
 let gesture = null, stickId = null, soundOn = true, osc = null, dirty = false, lastSave = 0, paused = false, toastTimer = 0, frame = 0, simTime = 0, prev = 0, acc = 0, saveOK = true;
+const worldTouches=new Map();
+let pinch=null;
 let resetEpoch='',resetting=false;
 function finiteVec(v, len, lim = 60) {
   return Array.isArray(v) && v.length === len && v.every(n => Number.isFinite(n) && Math.abs(n) <= lim)
@@ -376,12 +378,62 @@ function releaseHold(withVelocity = true) {
   ui.drop = null;
   dirty = true
 }
+function releaseWorldCapture(id){
+  if(cv.hasPointerCapture?.(id))cv.releasePointerCapture(id);
+}
 function cancelGesture() {
   releaseHold(false);
-  if (gesture && cv.hasPointerCapture?.(gesture.id))
-    cv.releasePointerCapture(gesture.id);
-  gesture = null;
-  cv.style.cursor = 'grab'
+  const ids=new Set(worldTouches.keys());
+  if(gesture)ids.add(gesture.id);
+  gesture=null;pinch=null;worldTouches.clear();
+  for(const id of ids)releaseWorldCapture(id);
+  ui.hover=null;ui.hoverCan=null;
+  cv.style.cursor=ui.mode==='hand'?'grab':'crosshair';
+}
+function touchPair(){
+  const pair=[...worldTouches.values()].slice(0,2);
+  if(pair.length<2)return null;
+  const [a,b]=pair;
+  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,distance:Math.max(8,Math.hypot(a.x-b.x,a.y-b.y))};
+}
+function beginPinch(){
+  // A second finger changes the intent to camera control, not a drop or tap.
+  if(ui.held){
+    const b=ui.held,start=gesture?.heldStart;
+    if(start){
+      b.p=start.p.slice();b.v=start.v.slice();b.w=start.w.slice();
+      if(start.route)b.beltRoute={...start.route};else delete b.beltRoute;
+    }
+    ui.held=null;ui.drop=null;dirty=true;
+  }
+  gesture=null;ui.hover=null;ui.hoverCan=null;
+  pinch=touchPair();
+  cv.style.cursor='grabbing';
+}
+function movePinch(){
+  const next=touchPair();
+  if(!next||!pinch)return;
+  const anchor=camera.plane(pinch.x,pinch.y,0);
+  camera.zoom=clamp(camera.zoom*next.distance/pinch.distance,.35,2.3);
+  resize();
+  const under=camera.plane(next.x,next.y,0);
+  camera.x=clamp(camera.x+anchor[0]-under[0],-WORLD_X-.5,WORLD_X+.5);
+  camera.z=clamp(camera.z+anchor[2]-under[2],-WORLD_Z-.5,WORLD_Z+.5);
+  pinch=next;dirty=true;
+}
+function finishPinchPointer(e){
+  worldTouches.delete(e.pointerId);
+  releaseWorldCapture(e.pointerId);
+  if(worldTouches.size>=2){pinch=touchPair();return;}
+  pinch=null;
+  if(worldTouches.size===1){
+    const [id,p]=worldTouches.entries().next().value;
+    // Continue rotation without ever interpreting the remaining finger as a tap.
+    gesture={id,x:p.x,y:p.y,sx:p.x,sy:p.y,look:true,build:false,dragged:true,lastT:p.t,velocity:[0,0,0]};
+  }else{
+    gesture=null;cv.style.cursor=ui.mode==='hand'?'grab':'crosshair';
+  }
+  ui.hover=null;ui.hoverCan=null;
 }
 function mode(name) {
   cancelGesture();
@@ -612,10 +664,20 @@ function setTarget(x, y, stamp) {
   g.lastT = stamp
 }
 cv.addEventListener('pointerdown', e => {
-  if (paused || gesture || e.button !== 0)
-    return;
-  const x = e.clientX, y = e.clientY, b = ui.mode === 'hand' ? pickCan(x, y, e.pointerType): null;
-  cv.setPointerCapture(e.pointerId);
+  if(paused||e.button!==0)return;
+  const x=e.clientX,y=e.clientY;
+  if(e.pointerType==='touch'){
+    if(gesture&&!worldTouches.has(gesture.id))return;
+    worldTouches.set(e.pointerId,{x,y,t:e.timeStamp});
+    cv.setPointerCapture(e.pointerId);
+    if(worldTouches.size>=2){
+      beginPinch();e.preventDefault();return;
+    }
+  }else{
+    if(gesture||worldTouches.size)return;
+    cv.setPointerCapture(e.pointerId);
+  }
+  const b=ui.mode==='hand'?pickCan(x,y,e.pointerType):null;
   gesture = {
     id: e.pointerId,
     x,
@@ -629,6 +691,7 @@ cv.addEventListener('pointerdown', e => {
     velocity: [0, 0, 0]
   };
   if (b) {
+    gesture.heldStart={p:b.p.slice(),v:b.v.slice(),w:b.w.slice(),route:b.beltRoute?{...b.beltRoute}:null};
     ui.held = b;
     ui.hoverCan = null;
     gesture.plane = deckAt(state, b.p[0], b.p[2])?.h || 0;
@@ -646,7 +709,13 @@ cv.addEventListener('pointerdown', e => {
   e.preventDefault()
 });
 cv.addEventListener('pointermove', e => {
-  const x = e.clientX, y = e.clientY, g = gesture;
+  const x=e.clientX,y=e.clientY;
+  if(e.pointerType==='touch'){
+    if(!worldTouches.has(e.pointerId))return;
+    worldTouches.set(e.pointerId,{x,y,t:e.timeStamp});
+    if(pinch){if(!paused)movePinch();e.preventDefault();return;}
+  }
+  const g=gesture;
   if (!g) {
     if (paused)
       return;
@@ -662,7 +731,7 @@ cv.addEventListener('pointermove', e => {
     g.dragged = true;
   if (ui.held && g.dragged)
     setTarget(x, y, e.timeStamp);
-  else if (g.look || (g.build && g.dragged)) {
+  else if ((g.look||g.build)&&g.dragged) {
     camera.yaw -= (x-g.x)*.007;
     camera.pitch = clamp(camera.pitch+(y-g.y)*.005, .42, 1.46);
     resize();
@@ -673,6 +742,10 @@ cv.addEventListener('pointermove', e => {
   e.preventDefault()
 });
 function endGesture(e, cancel) {
+  if(worldTouches.has(e.pointerId)){
+    if(pinch){finishPinchPointer(e);return;}
+    worldTouches.delete(e.pointerId);
+  }
   const g = gesture;
   if (!g || g.id !== e.pointerId)
     return;
@@ -698,8 +771,7 @@ function endGesture(e, cancel) {
     }
   }
   gesture = null;
-  if (cv.hasPointerCapture(e.pointerId))
-    cv.releasePointerCapture(e.pointerId);
+  releaseWorldCapture(e.pointerId);
   if (e.pointerType !== 'mouse')
     ui.hover = null;
   ui.hoverCan = null;
@@ -708,18 +780,18 @@ function endGesture(e, cancel) {
 cv.onpointerup = e => endGesture(e, false);
 cv.onpointercancel = e => endGesture(e, true);
 cv.onlostpointercapture = e => {
-  if (gesture?.id === e.pointerId)
-    endGesture(e, true)
+  if(worldTouches.has(e.pointerId)||gesture?.id===e.pointerId)
+    endGesture(e,true)
 };
 cv.onpointerleave = () => {
-  if (!gesture) {
+  if (!gesture&&!pinch) {
     ui.hover = null;
     ui.hoverCan = null
   }
 };
 cv.onwheel = e => {
   e.preventDefault();
-  if (!paused && !ui.held)
+  if (!paused&&!ui.held&&!pinch)
     zoom(Math.exp(-clamp(e.deltaY, -100, 100)*.0025))
 };
 const stick = $('#stick');
@@ -791,6 +863,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', save);
 function panCamera(dt) {
+  if(pinch)return;
   const key = (a, b) => Number(keys.has(a) || keys.has(b));
   let dx = stickInput[0]+key('KeyD', 'ArrowRight')-key('KeyA', 'ArrowLeft'), dz = stickInput[1]+key('KeyS', 'ArrowDown')-key('KeyW', 'ArrowUp');
   const length = Math.hypot(dx, dz);
