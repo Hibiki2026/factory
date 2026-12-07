@@ -1071,8 +1071,12 @@ function industryStart(){
     return [...body.querySelectorAll('button[data-act]')].find(b=>!b.disabled&&b.dataset.act===act&&(id===undefined||b.dataset.id===String(id))&&(n===undefined||b.dataset.n===String(n)));
   }
   function markerVisible(point){
-    const p=camera.screen(point),task=el('.task')?.getBoundingClientRect?.();
-    return p[0]>22&&p[0]<cv.clientWidth-22&&p[1]>55&&p[1]<cv.clientHeight-90&&!(task&&p[0]>task.left-12&&p[0]<task.right+12&&p[1]>task.top-12&&p[1]<task.bottom+12);
+    const p=camera.screen(point);
+    if(p[0]<22||p[0]>cv.clientWidth-22||p[1]<22||p[1]>cv.clientHeight-22)return false;
+    return !['.task','.bottom','#stick','.viewtools','header'].some(selector=>{
+      const rect=el(selector)?.getBoundingClientRect?.();
+      return rect&&p[0]>rect.left-12&&p[0]<rect.right+12&&p[1]>rect.top-12&&p[1]<rect.bottom+12;
+    });
   }
   function refreshGuideLights(){
     const g=activeGuide;if(!g||!guideLightEnabled||paused||$('#bench').open||$('#settingsDialog').open||calibration){setLit(null);return;}
